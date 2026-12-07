@@ -34,7 +34,16 @@
 
 <div class="aviso" id="aviso" hidden></div>
 
+<nav class="tabs" id="tabs" aria-label="Opciones">
+  <button data-tab="horo" class="on">Horómetros</button>
+  <button data-tab="uso">Uso diario</button>
+</nav>
+<nav class="centros" id="centros" aria-label="Centros"></nav>
+
 <main>
+  <section id="vista-horo" aria-label="Horómetros"></section>
+
+  <div id="vista-uso" hidden>
   <section class="flota" id="flota" aria-label="Tractores"></section>
 
   <section class="regs">
@@ -47,6 +56,7 @@
     </div>
     <div id="lista"></div>
   </section>
+  </div>
 
   <p class="pie" id="pie"></p>
 </main>
@@ -102,6 +112,7 @@
     <h3 id="t-titulo">Nuevo tractor</h3>
     <label>Nombre<input type="text" id="t-nombre" required placeholder="Ej.: El verde grande"></label>
     <label>Marca y modelo<input type="text" id="t-modelo" placeholder="Ej.: John Deere 6145J"></label>
+    <label>Centro<select id="t-centro"></select></label>
     <div class="dos">
       <label>Horómetro actual<input type="number" id="t-horo" inputmode="decimal" step="0.1" min="0" required></label>
       <label>Service cada (h)<input type="number" id="t-intervalo" inputmode="numeric" step="1" min="10" value="250" required></label>
@@ -111,6 +122,39 @@
     <div class="f-acts">
       <button type="button" class="btn peligro" id="t-borrar" hidden>Borrar tractor</button>
       <span class="sep"></span>
+      <button type="button" class="btn ghost" data-cerrar>Cancelar</button>
+      <button type="submit" class="btn">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- STOP / en marcha -->
+<dialog id="dlg-parada">
+  <form method="dialog" id="f-parada">
+    <h3 id="p-titulo">STOP</h3>
+    <label id="p-fecha-lbl">Parado desde<input type="date" id="p-fecha" required></label>
+    <label id="p-motivo-lbl">Motivo<select id="p-motivo"></select></label>
+    <label id="p-nota-lbl">Detalle<input type="text" id="p-nota" autocomplete="off" placeholder="Opcional: qué se rompió, qué falta…"></label>
+    <p class="err" id="p-err"></p>
+    <div class="f-acts">
+      <button type="button" class="btn ghost" data-cerrar>Cancelar</button>
+      <button type="submit" class="btn stop" id="p-ok">Parar tractor</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Actualizar horómetro -->
+<dialog id="dlg-lectura">
+  <form method="dialog" id="f-lectura">
+    <h3>Actualizar horómetro</h3>
+    <label>Tractor<select id="l-tractor" required></select></label>
+    <div class="dos">
+      <label>Fecha<input type="date" id="l-fecha" required></label>
+      <label>Horómetro<input type="number" id="l-horas" inputmode="decimal" step="0.1" min="0" required></label>
+    </div>
+    <p class="calc" id="l-info"></p>
+    <p class="err" id="l-err"></p>
+    <div class="f-acts">
       <button type="button" class="btn ghost" data-cerrar>Cancelar</button>
       <button type="submit" class="btn">Guardar</button>
     </div>

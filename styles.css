@@ -100,3 +100,52 @@ input:focus,select:focus{outline:3px solid var(--amar);outline-offset:0;border-c
 /* Modo solo lectura (equipo): se ocultan los botones de carga */
 body.solo-ver #fab,body.solo-ver #btn-nuevo-tractor,body.solo-ver .tr-acts{display:none}
 body.solo-ver .reg{cursor:default}
+
+/* Opciones (pestañas) y vista Horómetros */
+.tabs{max-width:1240px;margin:14px auto 0;padding:0 max(16px,env(safe-area-inset-right)) 0 max(16px,env(safe-area-inset-left));display:flex;gap:8px;overflow-x:auto}
+.tabs button{flex:0 0 auto;border:2px solid var(--line);background:var(--card);border-radius:999px;min-height:42px;padding:0 18px;font:700 18px "Barlow Condensed",sans-serif;cursor:pointer}
+.tabs button.on{background:var(--verde);border-color:var(--verde);color:#fff}
+body[data-vista=horo] #fab{display:none}
+.horo-res{color:var(--mute);margin:14px 0 0}
+.horo-res b{color:var(--ink)}
+.hlista{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:14px;margin-top:12px}
+.hc{padding:14px 16px}
+.hc-top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+.hc-prom{text-align:right;font:700 20px "Barlow Condensed",sans-serif;white-space:nowrap}
+.hc-prom small{display:block;font:400 12px Barlow,sans-serif;color:var(--mute)}
+.hc-prom.sd{color:var(--naranja)}
+.hc-ult{color:var(--mute);font-size:14px}
+.hc-ult b{color:var(--ink)}
+.hc-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;align-items:center}
+.hc-acts .btn{flex:1}
+body.solo-ver .hc-acts .btn{display:none}
+.hist{list-style:none;margin:12px 0 0;padding:0;border-top:1px solid var(--line)}
+.hist li{display:grid;grid-template-columns:64px 1fr auto 56px 28px;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);font-size:15px}
+.hist em{font-style:normal;color:var(--mute);font-size:14px}
+.hist small{color:var(--mute);font-size:12px}
+.hist .x{background:none;border:0;color:var(--rojo);font-size:20px;cursor:pointer;line-height:1}
+
+/* Centros */
+.centros{max-width:1240px;margin:10px auto 0;padding:0 max(16px,env(safe-area-inset-right)) 0 max(16px,env(safe-area-inset-left));display:flex;gap:6px;overflow-x:auto}
+.centros button{flex:0 0 auto;border:1px solid var(--line);background:transparent;border-radius:999px;min-height:36px;padding:0 12px;font-weight:600;font-size:14px;cursor:pointer}
+.centros button small{color:var(--mute);font-weight:400;margin-left:2px}
+.centros button.on{background:var(--amar);border-color:var(--amar);color:#1b1b12}
+.centros button.on small{color:#1b1b12}
+.centro-tit{grid-column:1/-1;font-size:26px;margin:14px 0 -4px;color:var(--verde)}
+@media(prefers-color-scheme:dark){.centro-tit{color:var(--amar)}}
+
+/* STOP */
+.btn.stop{background:var(--rojo);border-color:var(--rojo);color:#fff}
+.btn.marcha{background:transparent;border-color:var(--verde);color:var(--verde)}
+@media(prefers-color-scheme:dark){.btn.marcha{border-color:#5fa36d;color:#8fd19c}}
+.hc-acts .btn.stop,.hc-acts .btn.marcha{flex:0 0 auto}
+body.solo-ver .hc-acts .btn.stop,body.solo-ver .hc-acts .btn.marcha{display:none}
+.tr.parado{border:2px solid var(--rojo)}
+.tr.parado .horo{opacity:.55}
+.stop-banda{background:var(--rojo);color:#fff;margin:-14px -16px 12px;padding:8px 16px;font-size:14px}
+.tr:not(.hc) .stop-banda{margin:0}
+.par-res{background:var(--rojo);color:#fff;border-radius:6px;padding:0 6px;font-weight:600;white-space:nowrap}
+.hist li.hp b{color:var(--rojo)}
+.hc-acts [data-act=lectura]{flex:1 1 100%}
+.hc-acts .btn.stop,.hc-acts .btn.marcha{flex:1 1 0}
+.importar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;background:color-mix(in srgb,var(--amar) 30%,var(--card));border-radius:12px;padding:12px 14px;margin-top:14px}

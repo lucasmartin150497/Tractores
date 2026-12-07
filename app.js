@@ -16,9 +16,23 @@ const num = n => (Math.round(n * 10) / 10).toLocaleString('es-AR', { minimumFrac
 const nuevoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const leer = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const CENTROS = ['La Suerte', 'La Matilde', 'Las Coloraditas'];
+const centroDe = t => CENTROS.includes(t.centro) ? t.centro : 'Sin centro';
+let centroSel = leer('ht-centro', 'Todos');
+const ordenCentro = c => { const i = CENTROS.indexOf(c); return i < 0 ? 99 : i; };
+const visibles = () => tractores.filter(t => centroSel === 'Todos' || centroDe(t) === centroSel)
+  .sort((a, b) => ordenCentro(centroDe(a)) - ordenCentro(centroDe(b)) || a.nombre.localeCompare(b.nombre));
+// Tractores para importar de una vez (los carga Lucas tocando «Importar»; no se duplican).
+const IMPORTAR = [
+  { id: 'imp-lc-pala', nombre: 'John Deere LC pala', modelo: 'John Deere', centro: 'Las Coloraditas', horoInicial: 4899, intervalo: 350, ultimoService: 4486 },
+  { id: 'imp-lc-mixer', nombre: 'John Deere LC mixer', modelo: 'John Deere', centro: 'Las Coloraditas', horoInicial: 6876, intervalo: 350, ultimoService: 6544 }
+];
+const PROM_DEFECTO = 6; // horas por día cuando no hay datos del tractor
+const diasEntre = (a, b) => Math.round((parseF(b) - parseF(a)) / 864e5);
+const fmtCorta = s => parseF(s).toLocaleDateString('es-AR', { day: 'numeric', month: 'short' });
 const TAREAS = ['Siembra', 'Pulverización', 'Fertilización', 'Cosecha', 'Rastra / labranza', 'Rolo', 'Desmalezado', 'Transporte / acoplado', 'Mixer / hacienda', 'Mantenimiento', 'Otra'];
 
-let tractores = [], registros = [], filtro = null, store = null, puedeEditar = true;
+let tractores = [], registros = [], lecturas = [], paradas = [], vista = leer('ht-vista', 'horo'), filtro = null, store = null, puedeEditar = true;
 
 // ---------- datos de ejemplo (solo modo prueba) ----------
 function ejemplo() {
@@ -48,6 +62,8 @@ function ejemplo() {
 function storeLocal() {
   const K = 'horas-tractores-v1';
   const data = leer(K, null) || ejemplo();
+  data.lecturas ||= [];
+  data.paradas ||= [];
   let aviso = () => {};
   const save = () => { guardar(K, data); aviso(data); };
   return {
@@ -62,6 +78,8 @@ function storeLocal() {
     async borrarEjemplos() {
       data.tractores = data.tractores.filter(x => !x.ejemplo);
       data.registros = data.registros.filter(x => !x.ejemplo);
+      data.lecturas = data.lecturas.filter(x => !x.ejemplo);
+      data.paradas = data.paradas.filter(x => !x.ejemplo);
       save();
     }
   };
@@ -83,7 +101,7 @@ async function storeFirebase(cfg) {
   try { await auth.getRedirectResult(); } catch (e) { toast('No se pudo entrar: ' + e.message); }
   // Cualquiera con el link puede ver. Para cargar y editar hay que entrar con la cuenta de Google autorizada.
   auth.onAuthStateChanged(u => { puedeEditar = !!(u && !u.isAnonymous); actualizarModo(); });
-  const estado = { tractores: [], registros: [] };
+  const estado = { tractores: [], registros: [], lecturas: [], paradas: [] };
   return {
     modo: 'nube',
     async entrar() {
@@ -96,7 +114,7 @@ async function storeFirebase(cfg) {
     },
     salir() { return auth.signOut(); },
     escuchar(f) {
-      for (const col of ['tractores', 'registros']) {
+      for (const col of ['tractores', 'registros', 'lecturas', 'paradas']) {
         fs.collection(col).onSnapshot(s => {
           estado[col] = s.docs.map(d => ({ ...d.data(), id: d.id }));
           f(estado);
@@ -136,6 +154,120 @@ function calc(t) {
 }
 const nombreT = id => tractores.find(t => t.id === id)?.nombre || 'Tractor borrado';
 
+// ---------- horómetros: lecturas, promedio y estimación ----------
+// Todos los datos conocidos del horómetro de un tractor, ordenados por fecha.
+function puntos(t) {
+  const ps = [];
+  const otros = lecturas.some(l => l.tractorId === t.id) || registros.some(r => r.tractorId === t.id);
+  // El horómetro con el que se dio de alta cuenta como primera lectura (si no sabemos la fecha y hay otros datos, se omite).
+  if (t.creado || !otros) ps.push({ fecha: fechaLocal(new Date(t.creado || Date.now())), horas: +t.horoInicial || 0, origen: 'alta' });
+  for (const l of lecturas.filter(l => l.tractorId === t.id)) ps.push({ fecha: l.fecha, horas: +l.horas, origen: 'lectura', id: l.id, ts: l.ts });
+  for (const r of registros.filter(r => r.tractorId === t.id)) ps.push({ fecha: r.fecha, horas: +r.fin, origen: r.tipo });
+  return ps.filter(p => p.fecha && !isNaN(p.horas)).sort((a, b) => (a.fecha > b.fecha ? 1 : a.fecha < b.fecha ? -1 : a.horas - b.horas));
+}
+// ---------- paradas (STOP) ----------
+const MOTIVOS = ['Rotura', 'En taller / service', 'Falta de repuesto', 'Sin operador', 'Sin trabajo', 'Clima / lluvia', 'Otro'];
+const paradaActiva = t => paradas.find(x => x.tractorId === t.id && !x.hasta);
+const sumarDia = (s, n) => { const d = parseF(s); d.setDate(d.getDate() + n); return fechaLocal(d); };
+// Días entre a (excluido) y b (incluido) en los que el tractor NO estuvo parado.
+function diasActivos(t, a, b) {
+  const ps = paradas.filter(x => x.tractorId === t.id);
+  let n = 0;
+  for (let d = sumarDia(a, 1); d <= b; d = sumarDia(d, 1)) {
+    if (!ps.some(x => x.desde <= d && (!x.hasta || d < x.hasta))) n++;
+  }
+  return n;
+}
+
+function estimar(t) {
+  const ps = puntos(t);
+  // por día, nos quedamos con el valor más alto
+  const porDia = [];
+  for (const p of ps) { const u = porDia[porDia.length - 1]; if (u && u.fecha === p.fecha) { if (p.horas > u.horas) porDia[porDia.length - 1] = p; } else porDia.push(p); }
+  const ult = porDia[porDia.length - 1];
+  const ant = porDia.length > 1 ? porDia[porDia.length - 2] : null;
+  let prom = PROM_DEFECTO, conDatos = false;
+  if (ant) {
+    const d = diasActivos(t, ant.fecha, ult.fecha);
+    if (d > 0 && ult.horas >= ant.horas) { prom = (ult.horas - ant.horas) / d; conDatos = true; }
+  }
+  const dias = ult.fecha < hoy() ? diasActivos(t, ult.fecha, hoy()) : 0;
+  const diasCal = Math.max(0, diasEntre(ult.fecha, hoy()));
+  const parada = paradaActiva(t);
+  const estimado = ult.horas + prom * dias;
+  const c = calc(t);
+  const faltan = c.int - (estimado - c.ultS);
+  const diasService = prom > 0 && !parada ? Math.ceil(faltan / prom) : null;
+  const fService = diasService != null ? (() => { const f = new Date(); f.setDate(f.getDate() + Math.max(0, diasService)); return fechaLocal(f); })() : null;
+  const estado = faltan < 0 ? 'vencido' : faltan <= c.int * 0.15 ? 'pronto' : 'ok';
+  // promedio de cada tramo, para el historial
+  const tramos = porDia.map((p, i) => {
+    const a = porDia[i - 1]; const d = a ? diasActivos(t, a.fecha, p.fecha) : 0;
+    return { ...p, promTramo: a && d > 0 ? (p.horas - a.horas) / d : null };
+  });
+  return { ult, prom, conDatos, dias, diasCal, parada, estimado, faltan, diasService, fService, estado, int: c.int, ultS: c.ultS, pct: Math.min(100, Math.max(0, (estimado - c.ultS) / c.int * 100)), tramos };
+}
+
+function importBanner() {
+  const faltan = IMPORTAR.filter(i => !tractores.some(t => t.id === i.id || t.nombre.toLowerCase() === i.nombre.toLowerCase()));
+  if (!puedeEditar || !faltan.length) return '';
+  return `<div class="importar"><span>Hay ${faltan.length} tractor${faltan.length > 1 ? 'es' : ''} listo${faltan.length > 1 ? 's' : ''} para cargar: ${faltan.map(i => `<b>${esc(i.nombre)}</b> (${esc(i.centro)})`).join(', ')}.</span><button class="btn" id="btn-importar">Importar</button></div>`;
+}
+function dibujarHorometros() {
+  const el = $('#vista-horo');
+  if (!tractores.length) {
+    el.innerHTML = importBanner() + `<div class="vacio" style="margin-top:16px"><h3>Todavía no hay tractores${puedeEditar ? '' : ' cargados'}</h3>${puedeEditar ? '<p>Agregá el primero con «+ Tractor».</p>' : ''}</div>`;
+    return;
+  }
+  const lista = visibles().map(t => ({ t, e: estimar(t) }));
+  if (!lista.length) { el.innerHTML = `<p class="sin">No hay tractores en ${esc(centroSel)}.</p>`; return; }
+  let cAnt = null;
+  const totalHoy = lista.reduce((a, x) => a + x.e.estimado, 0);
+  const nPar = lista.filter(x => x.e.parada).length;
+  el.innerHTML = importBanner() + `<p class="horo-res">${centroSel === 'Todos' ? '' : esc(centroSel) + ': '}${lista.length} tractor${lista.length > 1 ? 'es' : ''} · se estima que hoy suman <b>${num(totalHoy)} h</b>.${nPar ? ` <span class="par-res">${nPar} parado${nPar > 1 ? 's' : ''}</span>` : ''} Sin datos de uso, se calculan ${PROM_DEFECTO} h por día.</p>
+  <div class="hlista">` + lista.map(({ t, e }) => {
+    const srv = e.estado === 'vencido' ? `Service vencido hace ${num(-e.faltan)} h` : `Faltan ${num(e.faltan)} h para el service`;
+    const cuando = e.estado === 'vencido' ? '' : e.parada ? ' · parado, no suma horas' : e.fService ? ` · aprox. ${e.diasService <= 0 ? 'hoy' : e.diasService === 1 ? 'mañana' : 'el ' + fmtCorta(e.fService)}` : '';
+    const abierto = abiertos.has(t.id);
+    const histPar = paradas.filter(x => x.tractorId === t.id).sort((a, b) => (a.desde < b.desde ? 1 : -1)).map(x => `<li class="hp"><span>${esc(fmtCorta(x.desde))}</span><b>STOP</b><em>${esc(x.motivo)}${x.nota ? ' — ' + esc(x.nota) : ''}</em><small>${x.hasta ? 'hasta ' + esc(fmtCorta(x.hasta)) : 'sigue parado'}</small>${puedeEditar ? `<button class="x" data-act="borrar-parada" data-pid="${esc(x.id)}" aria-label="Borrar parada">×</button>` : ''}</li>`).join('');
+    const hist = e.tramos.slice().reverse().map(p => `<li><span>${esc(fmtCorta(p.fecha))}</span><b>${num(p.horas)} h</b><em>${p.promTramo != null ? num(p.promTramo) + ' h/día' : ''}</em><small>${p.origen === 'lectura' ? 'Lectura' : p.origen === 'alta' ? 'Alta' : p.origen === 'service' ? 'Service' : 'Uso'}</small>${puedeEditar && p.origen === 'lectura' ? `<button class="x" data-act="borrar-lectura" data-lid="${esc(p.id)}" aria-label="Borrar lectura">×</button>` : ''}</li>`).join('');
+    const cab = centroSel === 'Todos' && centroDe(t) !== cAnt ? `<h2 class="centro-tit">${esc(cAnt = centroDe(t))}</h2>` : '';
+    const p = e.parada;
+    const banda = p ? `<div class="stop-banda"><b>⛔ PARADO</b> desde ${esc(fmtDia(p.desde).toLowerCase())} (${diasEntre(p.desde, hoy()) + 1} día${diasEntre(p.desde, hoy()) ? 's' : ''}) · ${esc(p.motivo)}${p.nota ? ' — ' + esc(p.nota) : ''}</div>` : '';
+    return cab + `<article class="hc tr ${e.estado} ${p ? 'parado' : ''}" data-id="${esc(t.id)}">${banda}
+      <div class="hc-top"><div><div class="tr-name">${esc(t.nombre)}</div><div class="tr-mod">${esc(t.modelo || '')}</div></div>
+        <div class="hc-prom ${e.conDatos ? '' : 'sd'}">${num(e.prom)} h/día<small>${e.conDatos ? 'promedio real' : 'sin datos'}</small></div></div>
+      <div class="horo" aria-label="Horómetro estimado ${num(e.estimado)} horas">${horometro(e.estimado)}</div>
+      <div class="hc-ult">${e.diasCal > 0 ? `Estimado hoy · última lectura <b>${num(e.ult.horas)} h</b> el ${esc(fmtCorta(e.ult.fecha))} (+${num(e.prom * e.dias)} h en ${e.dias} día${e.dias === 1 ? '' : 's'} de trabajo${e.diasCal > e.dias ? `, ${e.diasCal - e.dias} parado` : ''})` : `Lectura de hoy`}</div>
+      <div class="gauge"><div class="bar"><i style="width:${e.pct.toFixed(1)}%"></i></div>
+        <div class="est"><b>${srv}${cuando}</b><span>cada ${num(e.int)} h · último a ${num(e.ultS)}</span></div></div>
+      <div class="hc-acts">
+        <button class="btn" data-act="lectura">Actualizar horómetro</button>
+        <button class="${p ? 'btn marcha' : 'btn stop'}" data-act="${p ? 'marcha' : 'stop'}">${p ? '▶ En marcha' : '⛔ STOP'}</button>
+        <button class="chip" data-act="ver">${abierto ? 'Ocultar' : 'Historial'}</button>
+      </div>
+      ${abierto ? `<ul class="hist">${histPar}${hist}</ul>` : ''}
+    </article>`;
+  }).join('') + '</div>';
+}
+const abiertos = new Set();
+
+function dibujarCentros() {
+  const hay = tractores.some(t => centroDe(t) === 'Sin centro');
+  const ops = ['Todos', ...CENTROS, ...(hay ? ['Sin centro'] : [])];
+  if (!ops.includes(centroSel)) centroSel = 'Todos';
+  $('#centros').innerHTML = ops.map(c => {
+    const n = c === 'Todos' ? tractores.length : tractores.filter(t => centroDe(t) === c).length;
+    return `<button data-centro="${esc(c)}" class="${c === centroSel ? 'on' : ''}">${esc(c)} <small>${n}</small></button>`;
+  }).join('');
+}
+function mostrarVista() {
+  $('#vista-horo').hidden = vista !== 'horo';
+  $('#vista-uso').hidden = vista !== 'uso';
+  for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === vista);
+  document.body.dataset.vista = vista;
+}
+
 // ---------- dibujo ----------
 function horometro(v) {
   const [ent, dec] = (Math.round(v * 10) / 10).toFixed(1).split('.');
@@ -152,11 +284,14 @@ function dibujarFlota() {
     if (puedeEditar) $('#btn-primero').onclick = () => abrirTractor();
     return;
   }
-  el.innerHTML = tractores.slice().sort((a, b) => a.nombre.localeCompare(b.nombre)).map(t => {
+  let cAnt = null;
+  el.innerHTML = visibles().map(t => {
+    const cab = centroSel === 'Todos' && centroDe(t) !== cAnt ? `<h2 class="centro-tit">${esc(cAnt = centroDe(t))}</h2>` : '';
     const c = calc(t);
     const est = c.estado === 'vencido' ? `Service vencido hace ${num(-c.faltan)} h`
       : `Service en ${num(c.faltan)} h`;
-    return `<article class="tr ${c.estado} ${filtro === t.id ? 'sel' : ''}" data-id="${esc(t.id)}">
+    const pa = paradaActiva(t);
+    return cab + `<article class="tr ${c.estado} ${filtro === t.id ? 'sel' : ''} ${pa ? 'parado' : ''}" data-id="${esc(t.id)}">${pa ? `<div class="stop-banda"><b>⛔ PARADO</b> · ${esc(pa.motivo)}</div>` : ''}
       <button class="tr-main" data-act="filtro" aria-label="Ver registros de ${esc(t.nombre)}">
         <div class="tr-top"><div><div class="tr-name">${esc(t.nombre)}</div><div class="tr-mod">${esc(t.modelo || '')}</div></div>
         <div class="tr-30">${num(c.h30)} h en 30 días</div></div>
@@ -173,6 +308,7 @@ function dibujarFlota() {
 function dibujarLista() {
   const lista = registros
     .filter(r => !filtro || r.tractorId === filtro)
+    .filter(r => centroSel === 'Todos' || centroDe(tractores.find(t => t.id === r.tractorId) || {}) === centroSel)
     .sort((a, b) => (b.fecha > a.fecha ? 1 : b.fecha < a.fecha ? -1 : (b.ts || 0) - (a.ts || 0)))
     .slice(0, filtro ? 300 : 80);
   $('#regs-titulo').textContent = filtro ? 'Registros de ' + nombreT(filtro) : 'Últimos registros';
@@ -207,7 +343,7 @@ function dibujarResumen() {
 }
 
 function dibujar() {
-  dibujarResumen(); dibujarFlota(); dibujarLista();
+  dibujarCentros(); dibujarResumen(); dibujarFlota(); dibujarLista(); dibujarHorometros(); mostrarVista();
   const ops = [...new Set(registros.map(r => r.operador).filter(Boolean))];
   const lotes = [...new Set(registros.map(r => r.lote).filter(Boolean))];
   $('#dl-operadores').innerHTML = ops.map(o => `<option value="${esc(o)}">`).join('');
@@ -240,8 +376,10 @@ function toast(texto, boton, accion) {
 }
 
 // ---------- formularios ----------
-const opcionesTractor = sel => tractores.slice().sort((a, b) => a.nombre.localeCompare(b.nombre))
-  .map(t => `<option value="${esc(t.id)}" ${t.id === sel ? 'selected' : ''}>${esc(t.nombre)}</option>`).join('');
+const opcionesTractor = sel => [...CENTROS, 'Sin centro'].map(c => {
+  const ts = tractores.filter(t => centroDe(t) === c).sort((a, b) => a.nombre.localeCompare(b.nombre));
+  return ts.length ? `<optgroup label="${esc(c)}">` + ts.map(t => `<option value="${esc(t.id)}" ${t.id === sel ? 'selected' : ''}>${esc(t.nombre)}</option>`).join('') + '</optgroup>' : '';
+}).join('');
 $('#u-tarea').innerHTML = TAREAS.map(t => `<option>${esc(t)}</option>`).join('');
 let editando = null;
 
@@ -323,6 +461,7 @@ function abrirTractor(t) {
   $('#t-titulo').textContent = t ? 'Editar tractor' : 'Nuevo tractor';
   $('#t-nombre').value = t?.nombre || '';
   $('#t-modelo').value = t?.modelo || '';
+  $('#t-centro').innerHTML = CENTROS.map(c => `<option ${c === (t?.centro || (centroSel !== 'Todos' && CENTROS.includes(centroSel) ? centroSel : CENTROS[0])) ? 'selected' : ''}>${esc(c)}</option>`).join('');
   $('#t-horo').value = t ? calc(t).actual : '';
   $('#t-intervalo').value = t?.intervalo || 250;
   $('#t-ultimo').value = t ? calc(t).ultS : '';
@@ -335,6 +474,8 @@ $('#t-borrar').onclick = () => {
   const n = registros.filter(r => r.tractorId === tEdit.id).length;
   if (!b.classList.contains('seguro')) { b.classList.add('seguro'); b.textContent = n ? `Sí, borrar con sus ${n} registros` : 'Sí, borrar'; return; }
   for (const r of registros.filter(r => r.tractorId === tEdit.id)) store.borrar('registros', r.id);
+  for (const l of lecturas.filter(l => l.tractorId === tEdit.id)) store.borrar('lecturas', l.id);
+  for (const x of paradas.filter(x => x.tractorId === tEdit.id)) store.borrar('paradas', x.id);
   store.borrar('tractores', tEdit.id);
   if (filtro === tEdit.id) filtro = null;
   $('#dlg-tractor').close();
@@ -349,7 +490,7 @@ $('#f-tractor').onsubmit = e => {
   if (isNaN(int) || int < 10) { $('#t-err').textContent = 'El intervalo de service tiene que ser de al menos 10 horas.'; return; }
   if (isNaN(ult)) ult = tEdit ? calc(tEdit).ultS : horo;
   if (ult > horo) { $('#t-err').textContent = 'El último service no puede ser mayor que el horómetro actual.'; return; }
-  const t = { ...(tEdit || {}), id: tEdit?.id || nuevoId(), nombre, modelo: $('#t-modelo').value.trim(), horoInicial: horo, intervalo: int, ultimoService: ult };
+  const t = { ...(tEdit || {}), id: tEdit?.id || nuevoId(), nombre, modelo: $('#t-modelo').value.trim(), centro: $('#t-centro').value, horoInicial: horo, intervalo: int, ultimoService: ult };
   delete t.ejemplo;
   if (!tEdit) t.creado = Date.now();
   store.poner('tractores', t);
@@ -384,6 +525,115 @@ $('#lista').addEventListener('click', e => {
   } else abrirUso(null, r);
 });
 $('#btn-entrar').onclick = () => puedeEditar ? store.salir() : store.entrar();
+$('#centros').addEventListener('click', e => {
+  const b = e.target.closest('[data-centro]'); if (!b) return;
+  centroSel = b.dataset.centro; guardar('ht-centro', centroSel); filtro = null; dibujar();
+});
+$('#tabs').addEventListener('click', e => {
+  const b = e.target.closest('[data-tab]'); if (!b) return;
+  vista = b.dataset.tab; guardar('ht-vista', vista); mostrarVista(); scrollTo({ top: 0 });
+});
+$('#vista-horo').addEventListener('click', e => {
+  if (e.target.id === 'btn-importar') {
+    if (!puedeEditar) return;
+    const faltan = IMPORTAR.filter(i => !tractores.some(t => t.id === i.id || t.nombre.toLowerCase() === i.nombre.toLowerCase()));
+    for (const i of faltan) store.poner('tractores', { ...i, creado: Date.now() });
+    toast(`Cargados ${faltan.length} tractor${faltan.length > 1 ? 'es' : ''}`);
+    return;
+  }
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const id = b.closest('.hc').dataset.id;
+  if (b.dataset.act === 'ver') { abiertos.has(id) ? abiertos.delete(id) : abiertos.add(id); dibujarHorometros(); return; }
+  if (!puedeEditar) return;
+  if (b.dataset.act === 'lectura') abrirLectura(id);
+  if (b.dataset.act === 'stop') abrirStop(id);
+  if (b.dataset.act === 'marcha') abrirMarcha(id);
+  if (b.dataset.act === 'borrar-parada') {
+    const x = paradas.find(y => y.id === b.dataset.pid); if (!x) return;
+    store.borrar('paradas', x.id);
+    toast('Parada borrada', 'Deshacer', () => store.poner('paradas', x));
+  }
+  if (b.dataset.act === 'borrar-lectura') {
+    const l = lecturas.find(x => x.id === b.dataset.lid); if (!l) return;
+    store.borrar('lecturas', l.id);
+    toast('Lectura borrada', 'Deshacer', () => store.poner('lecturas', l));
+  }
+});
+let stopT = null, stopModo = 'stop';
+function abrirStop(id) {
+  stopT = tractores.find(t => t.id === id); stopModo = 'stop';
+  $('#p-titulo').textContent = '⛔ STOP — ' + stopT.nombre;
+  $('#p-fecha-lbl').firstChild.textContent = 'Parado desde';
+  $('#p-fecha').value = hoy();
+  $('#p-motivo-lbl').hidden = false; $('#p-nota-lbl').hidden = false;
+  $('#p-motivo').innerHTML = MOTIVOS.map(m => `<option>${esc(m)}</option>`).join('');
+  $('#p-nota').value = ''; $('#p-err').textContent = '';
+  $('#p-ok').textContent = 'Parar tractor'; $('#p-ok').className = 'btn stop';
+  $('#dlg-parada').showModal();
+}
+function abrirMarcha(id) {
+  stopT = tractores.find(t => t.id === id); stopModo = 'marcha';
+  const p = paradaActiva(stopT);
+  $('#p-titulo').textContent = '▶ ' + stopT.nombre + ' vuelve a trabajar';
+  $('#p-fecha-lbl').firstChild.textContent = 'Trabaja de nuevo desde';
+  $('#p-fecha').value = hoy();
+  $('#p-motivo-lbl').hidden = true; $('#p-nota-lbl').hidden = true;
+  $('#p-err').textContent = `Estaba parado desde el ${fmtCorta(p.desde)} (${p.motivo}).`;
+  $('#p-ok').textContent = 'Poner en marcha'; $('#p-ok').className = 'btn';
+  $('#dlg-parada').showModal();
+}
+$('#f-parada').onsubmit = e => {
+  e.preventDefault();
+  const f = $('#p-fecha').value || hoy();
+  if (f > hoy()) { $('#p-err').textContent = 'La fecha no puede ser futura.'; return; }
+  if (stopModo === 'stop') {
+    store.poner('paradas', { id: nuevoId(), tractorId: stopT.id, desde: f, hasta: null, motivo: $('#p-motivo').value, nota: $('#p-nota').value.trim(), ts: Date.now() });
+    toast(stopT.nombre + ' parado: no suma horas hasta que vuelva a marcha');
+  } else {
+    const p = paradaActiva(stopT);
+    if (f < p.desde) { $('#p-err').textContent = 'No puede ser antes de que se paró.'; return; }
+    store.poner('paradas', { ...p, hasta: f });
+    toast(stopT.nombre + ' en marcha de nuevo');
+  }
+  $('#dlg-parada').close();
+};
+function abrirLectura(tractorId) {
+  if (!tractores.length) { abrirTractor(); return; }
+  $('#l-tractor').innerHTML = opcionesTractor(tractorId || tractores[0].id);
+  $('#l-fecha').value = hoy();
+  $('#l-horas').value = '';
+  $('#l-err').textContent = '';
+  infoLectura();
+  $('#dlg-lectura').showModal();
+  setTimeout(() => $('#l-horas').focus(), 50);
+}
+function infoLectura() {
+  const t = tractores.find(x => x.id === $('#l-tractor').value); if (!t) return;
+  const e = estimar(t), h = parseFloat($('#l-horas').value), f = $('#l-fecha').value || hoy();
+  let txt = `Última: ${num(e.ult.horas)} h el ${fmtCorta(e.ult.fecha)}`;
+  const d = diasEntre(e.ult.fecha, f);
+  if (!isNaN(h) && d > 0 && h >= e.ult.horas) txt += ` · nuevo promedio: ${num((h - e.ult.horas) / d)} h/día`;
+  $('#l-info').textContent = txt;
+}
+$('#l-tractor').onchange = infoLectura;
+$('#l-horas').oninput = infoLectura;
+$('#l-fecha').onchange = infoLectura;
+$('#f-lectura').onsubmit = e => {
+  e.preventDefault();
+  const t = tractores.find(x => x.id === $('#l-tractor').value);
+  const h = parseFloat($('#l-horas').value), f = $('#l-fecha').value || hoy();
+  if (isNaN(h)) { $('#l-err').textContent = 'Poné las horas que marca el horómetro.'; return; }
+  if (f > hoy()) { $('#l-err').textContent = 'La fecha no puede ser futura.'; return; }
+  const previo = puntos(t).filter(p => p.fecha <= f).pop();
+  if (previo && h < previo.horas && $('#l-err').dataset.ok !== String(h)) {
+    $('#l-err').textContent = `Es menos que ${num(previo.horas)} h (${fmtCorta(previo.fecha)}). Si está bien, tocá Guardar de nuevo.`;
+    $('#l-err').dataset.ok = String(h); return;
+  }
+  $('#l-err').dataset.ok = '';
+  store.poner('lecturas', { id: nuevoId(), tractorId: t.id, fecha: f, horas: h, ts: Date.now() });
+  $('#dlg-lectura').close();
+  toast(`Horómetro de ${t.nombre}: ${num(h)} h`);
+};
 $('#btn-quitar-filtro').onclick = () => { filtro = null; dibujarFlota(); dibujarLista(); };
 $('#fab').onclick = () => abrirUso();
 $('#btn-nuevo-tractor').onclick = () => abrirTractor();
@@ -419,7 +669,7 @@ async function iniciar() {
   }
   if (store.modo === 'nube' && !firebase.auth().currentUser) puedeEditar = false;
   actualizarModo();
-  store.escuchar(d => { tractores = d.tractores; registros = d.registros; dibujar(); });
+  store.escuchar(d => { tractores = d.tractores; registros = d.registros; lecturas = d.lecturas || []; paradas = d.paradas || []; dibujar(); });
 }
 iniciar();
 }
