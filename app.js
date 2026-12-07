@@ -1,0 +1,396 @@
+{
+// ---------- utilidades ----------
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const fechaLocal = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const hoy = () => fechaLocal(new Date());
+const parseF = s => { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, (m || 1) - 1, d || 1); };
+const fmtDia = s => {
+  if (s === hoy()) return 'Hoy';
+  const ay = new Date(); ay.setDate(ay.getDate() - 1);
+  if (s === fechaLocal(ay)) return 'Ayer';
+  return parseF(s).toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' });
+};
+const num = n => (Math.round(n * 10) / 10).toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 1 });
+const nuevoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const leer = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const TAREAS = ['Siembra', 'Pulverización', 'Fertilización', 'Cosecha', 'Rastra / labranza', 'Rolo', 'Desmalezado', 'Transporte / acoplado', 'Mixer / hacienda', 'Mantenimiento', 'Otra'];
+
+let tractores = [], registros = [], filtro = null, store = null;
+
+// ---------- datos de ejemplo (solo modo prueba) ----------
+function ejemplo() {
+  const t = [
+    { id: 'ej1', nombre: 'Tractor grande', modelo: 'John Deere 6145J', horoInicial: 4790, intervalo: 250, ultimoService: 4600, ejemplo: true },
+    { id: 'ej2', nombre: 'Massey rojo', modelo: 'Massey Ferguson 7415', horoInicial: 3170, intervalo: 250, ultimoService: 2980, ejemplo: true },
+    { id: 'ej3', nombre: 'Tractor chico', modelo: 'New Holland TD5.90', horoInicial: 1235, intervalo: 300, ultimoService: 1200, ejemplo: true }
+  ];
+  const plan = [
+    ['ej1', 0, 6.5, 'Carlos', 'Siembra', 'Lote 4'], ['ej2', 0, 4, 'Mariano', 'Pulverización', 'Lote 7'],
+    ['ej1', 1, 8, 'Carlos', 'Siembra', 'Lote 4'], ['ej3', 1, 3, 'Julián', 'Mixer / hacienda', 'Feedlot'],
+    ['ej2', 2, 7.5, 'Mariano', 'Pulverización', 'Lote 2'], ['ej1', 3, 9, 'Carlos', 'Siembra', 'Lote 3'],
+    ['ej3', 3, 2.5, 'Julián', 'Mixer / hacienda', 'Feedlot'], ['ej2', 5, 6, 'Diego', 'Fertilización', 'Lote 9'],
+    ['ej1', 6, 7, 'Diego', 'Rastra / labranza', 'Lote 1']
+  ];
+  const horo = { ej1: 4790, ej2: 3170, ej3: 1235 };
+  const r = [];
+  for (const [tid, dias, h, op, tarea, lote] of plan.slice().reverse()) {
+    const d = new Date(); d.setDate(d.getDate() - dias);
+    r.push({ id: nuevoId(), tipo: 'uso', tractorId: tid, fecha: fechaLocal(d), inicio: horo[tid], fin: horo[tid] + h, operador: op, tarea, lote, nota: '', ts: Date.now() - dias * 864e5, ejemplo: true });
+    horo[tid] += h;
+  }
+  return { tractores: t, registros: r };
+}
+
+// ---------- almacenamiento: modo prueba (en este celular) ----------
+function storeLocal() {
+  const K = 'horas-tractores-v1';
+  const data = leer(K, null) || ejemplo();
+  let aviso = () => {};
+  const save = () => { guardar(K, data); aviso(data); };
+  return {
+    modo: 'local',
+    escuchar(f) { aviso = f; f(data); },
+    async poner(col, obj) {
+      const i = data[col].findIndex(x => x.id === obj.id);
+      if (i >= 0) data[col][i] = obj; else data[col].push(obj);
+      save();
+    },
+    async borrar(col, id) { data[col] = data[col].filter(x => x.id !== id); save(); },
+    async borrarEjemplos() {
+      data.tractores = data.tractores.filter(x => !x.ejemplo);
+      data.registros = data.registros.filter(x => !x.ejemplo);
+      save();
+    }
+  };
+}
+
+// ---------- almacenamiento: Firebase (compartido) ----------
+const cargarScript = src => new Promise((ok, mal) => {
+  const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = mal; document.head.appendChild(s);
+});
+async function storeFirebase(cfg) {
+  const base = 'https://www.gstatic.com/firebasejs/10.12.2/';
+  await cargarScript(base + 'firebase-app-compat.js');
+  await Promise.all([cargarScript(base + 'firebase-auth-compat.js'), cargarScript(base + 'firebase-firestore-compat.js')]);
+  firebase.initializeApp(cfg);
+  const fs = firebase.firestore();
+  // Guarda una copia en el celular: se puede cargar sin señal y se sube cuando vuelve.
+  try { await fs.enablePersistence({ synchronizeTabs: true }); } catch {}
+  await firebase.auth().signInAnonymously();
+  const estado = { tractores: [], registros: [] };
+  return {
+    modo: 'nube',
+    escuchar(f) {
+      for (const col of ['tractores', 'registros']) {
+        fs.collection(col).onSnapshot(s => {
+          estado[col] = s.docs.map(d => ({ ...d.data(), id: d.id }));
+          f(estado);
+        }, e => mostrarAviso('No se pudo leer la base de datos: ' + e.message));
+      }
+    },
+    // Sin "await" para no trabar la app cuando no hay señal: Firebase la sube después.
+    poner(col, obj) { const { id, ...resto } = obj; fs.collection(col).doc(id).set(resto).catch(e => toast('No se guardó: ' + e.message)); return Promise.resolve(); },
+    borrar(col, id) { fs.collection(col).doc(id).delete().catch(e => toast('No se borró: ' + e.message)); return Promise.resolve(); },
+    async borrarEjemplos() {}
+  };
+}
+
+// ---------- cálculos ----------
+function calc(t) {
+  const rs = registros.filter(r => r.tractorId === t.id);
+  const actual = Math.max(+t.horoInicial || 0, ...rs.map(r => +r.fin || 0));
+  const ultS = Math.max(+t.ultimoService || 0, ...rs.filter(r => r.tipo === 'service').map(r => +r.fin || 0));
+  const int = Math.max(1, +t.intervalo || 250);
+  const usadas = actual - ultS;
+  const faltan = int - usadas;
+  const desde = new Date(); desde.setDate(desde.getDate() - 29);
+  const lim = fechaLocal(desde);
+  const h30 = rs.filter(r => r.tipo !== 'service' && r.fecha >= lim).reduce((a, r) => a + (r.fin - r.inicio), 0);
+  const estado = faltan < 0 ? 'vencido' : faltan <= int * 0.15 ? 'pronto' : 'ok';
+  return { actual, ultS, int, usadas, faltan, h30, estado, pct: Math.min(100, Math.max(0, usadas / int * 100)) };
+}
+const nombreT = id => tractores.find(t => t.id === id)?.nombre || 'Tractor borrado';
+
+// ---------- dibujo ----------
+function horometro(v) {
+  const [ent, dec] = (Math.round(v * 10) / 10).toFixed(1).split('.');
+  const dig = ent.padStart(5, '0').split('');
+  return dig.map(d => `<span>${d}</span>`).join('') + `<i>,</i><span class="dec">${dec}</span><em>h</em>`;
+}
+
+function dibujarFlota() {
+  const el = $('#flota');
+  if (!tractores.length) {
+    el.innerHTML = `<div class="vacio"><h3>Todavía no hay tractores</h3><p>Agregá el primero con su horómetro actual y cada cuántas horas le toca service.</p><button class="btn" id="btn-primero">+ Agregar tractor</button></div>`;
+    $('#btn-primero').onclick = () => abrirTractor();
+    return;
+  }
+  el.innerHTML = tractores.slice().sort((a, b) => a.nombre.localeCompare(b.nombre)).map(t => {
+    const c = calc(t);
+    const est = c.estado === 'vencido' ? `Service vencido hace ${num(-c.faltan)} h`
+      : `Service en ${num(c.faltan)} h`;
+    return `<article class="tr ${c.estado} ${filtro === t.id ? 'sel' : ''}" data-id="${esc(t.id)}">
+      <button class="tr-main" data-act="filtro" aria-label="Ver registros de ${esc(t.nombre)}">
+        <div class="tr-top"><div><div class="tr-name">${esc(t.nombre)}</div><div class="tr-mod">${esc(t.modelo || '')}</div></div>
+        <div class="tr-30">${num(c.h30)} h en 30 días</div></div>
+        <div class="horo" aria-label="Horómetro ${num(c.actual)} horas">${horometro(c.actual)}</div>
+        <div class="gauge"><div class="bar"><i style="width:${c.pct.toFixed(1)}%"></i></div>
+        <div class="est"><b>${est}</b><span>cada ${num(c.int)} h · último a ${num(c.ultS)}</span></div></div>
+      </button>
+      <div class="tr-acts">
+        <button data-act="cargar">Cargar horas</button><button data-act="service">Service</button><button data-act="editar">Editar</button>
+      </div></article>`;
+  }).join('');
+}
+
+function dibujarLista() {
+  const lista = registros
+    .filter(r => !filtro || r.tractorId === filtro)
+    .sort((a, b) => (b.fecha > a.fecha ? 1 : b.fecha < a.fecha ? -1 : (b.ts || 0) - (a.ts || 0)))
+    .slice(0, filtro ? 300 : 80);
+  $('#regs-titulo').textContent = filtro ? 'Registros de ' + nombreT(filtro) : 'Últimos registros';
+  $('#btn-quitar-filtro').hidden = !filtro;
+  if (!lista.length) { $('#lista').innerHTML = `<p class="sin">Sin registros todavía. Tocá «Cargar horas» para empezar.</p>`; return; }
+  let html = '', dia = '';
+  for (const r of lista) {
+    if (r.fecha !== dia) { dia = r.fecha; html += `<div class="dia">${esc(fmtDia(dia))}</div>`; }
+    if (r.tipo === 'service') {
+      html += `<button class="reg service" data-id="${esc(r.id)}"><span class="q"><span class="tag">Service</span>${esc(nombreT(r.tractorId))}</span>
+        <span class="d">${esc(r.nota || 'Service realizado')}</span><span class="h">${num(r.fin)}<small>horómetro</small></span></button>`;
+    } else {
+      const det = [r.tarea, r.lote, r.operador].filter(Boolean).map(esc).join(' · ');
+      html += `<button class="reg" data-id="${esc(r.id)}"><span class="q">${esc(nombreT(r.tractorId))}</span>
+        <span class="d">${det}${r.nota ? ' — ' + esc(r.nota) : ''}</span>
+        <span class="h">${num(r.fin - r.inicio)} h<small>${num(r.inicio)} → ${num(r.fin)}</small></span></button>`;
+    }
+  }
+  $('#lista').innerHTML = html;
+}
+
+function dibujarResumen() {
+  const mes = hoy().slice(0, 7);
+  const hMes = registros.filter(r => r.tipo !== 'service' && String(r.fecha).startsWith(mes)).reduce((a, r) => a + (r.fin - r.inicio), 0);
+  const venc = tractores.filter(t => calc(t).estado === 'vencido').length;
+  const pron = tractores.filter(t => calc(t).estado === 'pronto').length;
+  const nombreMes = new Date().toLocaleDateString('es-AR', { month: 'long' });
+  let txt = `<b>${num(hMes)} h</b> trabajadas en ${esc(nombreMes)}`;
+  if (venc) txt += ` · <b>${venc}</b> con service vencido`;
+  else if (pron) txt += ` · <b>${pron}</b> con service cerca`;
+  $('#resumen').innerHTML = txt;
+}
+
+function dibujar() {
+  dibujarResumen(); dibujarFlota(); dibujarLista();
+  const ops = [...new Set(registros.map(r => r.operador).filter(Boolean))];
+  const lotes = [...new Set(registros.map(r => r.lote).filter(Boolean))];
+  $('#dl-operadores').innerHTML = ops.map(o => `<option value="${esc(o)}">`).join('');
+  $('#dl-lotes').innerHTML = lotes.map(o => `<option value="${esc(o)}">`).join('');
+  const hayEj = store?.modo === 'local' && (tractores.some(t => t.ejemplo) || registros.some(r => r.ejemplo));
+  if (hayEj) mostrarAviso('Estos son datos de ejemplo para que veas cómo funciona.', 'Borrar ejemplos', async () => { await store.borrarEjemplos(); ocultarAviso(); });
+  else if ($('#aviso').dataset.tipo === 'ej') ocultarAviso();
+  $('#pie').textContent = store?.modo === 'nube'
+    ? 'Datos compartidos con el equipo. Si no hay señal, se guardan en el celular y se suben solos al volver.'
+    : 'Modo prueba: los datos quedan guardados solo en este celular.';
+}
+
+// ---------- avisos y toast ----------
+function mostrarAviso(texto, boton, accion) {
+  const a = $('#aviso');
+  a.dataset.tipo = boton ? 'ej' : 'err';
+  a.innerHTML = `<span>${esc(texto)}</span>` + (boton ? `<button class="chip">${esc(boton)}</button>` : '');
+  if (boton) a.querySelector('button').onclick = accion;
+  a.hidden = false;
+}
+function ocultarAviso() { const a = $('#aviso'); a.hidden = true; a.dataset.tipo = ''; }
+let tToast;
+function toast(texto, boton, accion) {
+  const t = $('#toast');
+  t.innerHTML = `<span>${esc(texto)}</span>` + (boton ? `<button>${esc(boton)}</button>` : '');
+  if (boton) t.querySelector('button').onclick = () => { t.hidden = true; accion(); };
+  t.hidden = false;
+  clearTimeout(tToast); tToast = setTimeout(() => { t.hidden = true; }, boton ? 7000 : 3500);
+}
+
+// ---------- formularios ----------
+const opcionesTractor = sel => tractores.slice().sort((a, b) => a.nombre.localeCompare(b.nombre))
+  .map(t => `<option value="${esc(t.id)}" ${t.id === sel ? 'selected' : ''}>${esc(t.nombre)}</option>`).join('');
+$('#u-tarea').innerHTML = TAREAS.map(t => `<option>${esc(t)}</option>`).join('');
+let editando = null;
+
+function abrirUso(tractorId, reg) {
+  if (!tractores.length) { abrirTractor(); return; }
+  editando = reg || null;
+  const tid = reg?.tractorId || tractorId || filtro || leer('ht-ultimo-tractor', null) || tractores[0].id;
+  $('#u-tractor').innerHTML = opcionesTractor(tid);
+  $('#uso-titulo').textContent = reg ? 'Editar registro' : 'Cargar horas';
+  $('#u-fecha').value = reg?.fecha || hoy();
+  $('#u-inicio').value = reg ? reg.inicio : calc(tractores.find(t => t.id === $('#u-tractor').value)).actual;
+  $('#u-fin').value = reg ? reg.fin : '';
+  $('#u-operador').value = reg?.operador ?? leer('ht-operador', '');
+  $('#u-tarea').value = reg?.tarea || leer('ht-tarea', TAREAS[0]);
+  $('#u-lote').value = reg?.lote || '';
+  $('#u-nota').value = reg?.nota || '';
+  $('#u-err').textContent = '';
+  $('#f-uso').querySelector('.btn.peligro')?.remove();
+  if (reg) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn peligro'; b.textContent = 'Borrar';
+    b.onclick = () => { $('#dlg-uso').close(); borrarReg(reg); };
+    $('#f-uso .f-acts').prepend(b);
+  }
+  actualizarCalc();
+  $('#dlg-uso').showModal();
+  if (!reg) setTimeout(() => $('#u-fin').focus(), 50);
+}
+function actualizarCalc() {
+  const i = parseFloat($('#u-inicio').value), f = parseFloat($('#u-fin').value), el = $('#u-calc');
+  if (isNaN(i) || isNaN(f)) { el.textContent = 'Horas trabajadas: —'; el.className = 'calc'; return; }
+  el.textContent = 'Horas trabajadas: ' + num(f - i) + ' h';
+  el.className = 'calc' + (f <= i || f - i > 24 ? ' mal' : '');
+}
+$('#u-inicio').oninput = actualizarCalc;
+$('#u-fin').oninput = actualizarCalc;
+$('#u-tractor').onchange = () => { if (!editando) { $('#u-inicio').value = calc(tractores.find(t => t.id === $('#u-tractor').value)).actual; actualizarCalc(); } };
+$('#f-uso').onsubmit = e => {
+  e.preventDefault();
+  const i = parseFloat($('#u-inicio').value), f = parseFloat($('#u-fin').value);
+  if (isNaN(i) || isNaN(f)) { $('#u-err').textContent = 'Completá los dos horómetros.'; return; }
+  if (f <= i) { $('#u-err').textContent = 'El horómetro al terminar tiene que ser mayor que al empezar.'; return; }
+  if (f - i > 24) { $('#u-err').textContent = 'Son más de 24 horas en un día. Revisá los números.'; return; }
+  const op = $('#u-operador').value.trim();
+  if (!op) { $('#u-err').textContent = 'Poné quién manejó.'; return; }
+  const r = {
+    id: editando?.id || nuevoId(), tipo: 'uso', tractorId: $('#u-tractor').value, fecha: $('#u-fecha').value || hoy(),
+    inicio: i, fin: f, operador: op, tarea: $('#u-tarea').value, lote: $('#u-lote').value.trim(), nota: $('#u-nota').value.trim(),
+    ts: editando?.ts || Date.now()
+  };
+  guardar('ht-operador', op); guardar('ht-tarea', r.tarea); guardar('ht-ultimo-tractor', r.tractorId);
+  store.poner('registros', r);
+  $('#dlg-uso').close();
+  toast(editando ? 'Registro actualizado' : `Guardado: ${num(f - i)} h en ${nombreT(r.tractorId)}`);
+  editando = null;
+};
+
+function abrirService(tractorId) {
+  $('#s-tractor').innerHTML = opcionesTractor(tractorId);
+  $('#s-fecha').value = hoy();
+  $('#s-horo').value = calc(tractores.find(t => t.id === $('#s-tractor').value)).actual;
+  $('#s-nota').value = ''; $('#s-err').textContent = '';
+  $('#dlg-service').showModal();
+}
+$('#s-tractor').onchange = () => { $('#s-horo').value = calc(tractores.find(t => t.id === $('#s-tractor').value)).actual; };
+$('#f-service').onsubmit = e => {
+  e.preventDefault();
+  const h = parseFloat($('#s-horo').value);
+  if (isNaN(h)) { $('#s-err').textContent = 'Poné el horómetro del service.'; return; }
+  const r = { id: nuevoId(), tipo: 'service', tractorId: $('#s-tractor').value, fecha: $('#s-fecha').value || hoy(), inicio: h, fin: h, operador: '', tarea: 'Service', lote: '', nota: $('#s-nota').value.trim(), ts: Date.now() };
+  store.poner('registros', r);
+  $('#dlg-service').close();
+  toast('Service registrado en ' + nombreT(r.tractorId));
+};
+
+let tEdit = null;
+function abrirTractor(t) {
+  tEdit = t || null;
+  $('#t-titulo').textContent = t ? 'Editar tractor' : 'Nuevo tractor';
+  $('#t-nombre').value = t?.nombre || '';
+  $('#t-modelo').value = t?.modelo || '';
+  $('#t-horo').value = t ? calc(t).actual : '';
+  $('#t-intervalo').value = t?.intervalo || 250;
+  $('#t-ultimo').value = t ? calc(t).ultS : '';
+  $('#t-err').textContent = '';
+  const b = $('#t-borrar'); b.hidden = !t; b.classList.remove('seguro'); b.textContent = 'Borrar tractor';
+  $('#dlg-tractor').showModal();
+}
+$('#t-borrar').onclick = () => {
+  const b = $('#t-borrar');
+  const n = registros.filter(r => r.tractorId === tEdit.id).length;
+  if (!b.classList.contains('seguro')) { b.classList.add('seguro'); b.textContent = n ? `Sí, borrar con sus ${n} registros` : 'Sí, borrar'; return; }
+  for (const r of registros.filter(r => r.tractorId === tEdit.id)) store.borrar('registros', r.id);
+  store.borrar('tractores', tEdit.id);
+  if (filtro === tEdit.id) filtro = null;
+  $('#dlg-tractor').close();
+  toast('Tractor borrado');
+};
+$('#f-tractor').onsubmit = e => {
+  e.preventDefault();
+  const nombre = $('#t-nombre').value.trim(), horo = parseFloat($('#t-horo').value), int = parseFloat($('#t-intervalo').value);
+  let ult = parseFloat($('#t-ultimo').value);
+  if (!nombre) { $('#t-err').textContent = 'Poné un nombre.'; return; }
+  if (isNaN(horo)) { $('#t-err').textContent = 'Poné el horómetro actual.'; return; }
+  if (isNaN(int) || int < 10) { $('#t-err').textContent = 'El intervalo de service tiene que ser de al menos 10 horas.'; return; }
+  if (isNaN(ult)) ult = tEdit ? calc(tEdit).ultS : horo;
+  if (ult > horo) { $('#t-err').textContent = 'El último service no puede ser mayor que el horómetro actual.'; return; }
+  const t = { ...(tEdit || {}), id: tEdit?.id || nuevoId(), nombre, modelo: $('#t-modelo').value.trim(), horoInicial: horo, intervalo: int, ultimoService: ult };
+  delete t.ejemplo;
+  if (!tEdit) t.creado = Date.now();
+  store.poner('tractores', t);
+  $('#dlg-tractor').close();
+  toast(tEdit ? 'Tractor actualizado' : 'Tractor agregado');
+};
+
+function borrarReg(r) {
+  store.borrar('registros', r.id);
+  toast('Registro borrado', 'Deshacer', () => store.poner('registros', r));
+}
+
+for (const b of document.querySelectorAll('[data-cerrar]')) b.onclick = () => b.closest('dialog').close();
+for (const d of document.querySelectorAll('dialog')) d.addEventListener('click', e => { if (e.target === d) d.close(); });
+
+// ---------- eventos de la pantalla ----------
+$('#flota').addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const id = b.closest('.tr').dataset.id, t = tractores.find(x => x.id === id);
+  const act = b.dataset.act;
+  if (act === 'filtro') { filtro = filtro === id ? null : id; dibujarFlota(); dibujarLista(); if (filtro) $('.regs').scrollIntoView({ behavior: 'smooth' }); }
+  if (act === 'cargar') abrirUso(id);
+  if (act === 'service') abrirService(id);
+  if (act === 'editar') abrirTractor(t);
+});
+$('#lista').addEventListener('click', e => {
+  const b = e.target.closest('.reg'); if (!b) return;
+  const r = registros.find(x => x.id === b.dataset.id); if (!r) return;
+  if (r.tipo === 'service') {
+    toast('Service del ' + fmtDia(r.fecha).toLowerCase(), 'Borrar', () => borrarReg(r));
+  } else abrirUso(null, r);
+});
+$('#btn-quitar-filtro').onclick = () => { filtro = null; dibujarFlota(); dibujarLista(); };
+$('#fab').onclick = () => abrirUso();
+$('#btn-nuevo-tractor').onclick = () => abrirTractor();
+$('#btn-copiar').onclick = async () => {
+  const filas = [['Fecha', 'Tractor', 'Tipo', 'Horómetro inicio', 'Horómetro fin', 'Horas', 'Operador', 'Tarea', 'Lote', 'Nota']];
+  for (const r of registros.filter(r => !filtro || r.tractorId === filtro).sort((a, b) => (a.fecha > b.fecha ? 1 : -1))) {
+    filas.push([r.fecha, nombreT(r.tractorId), r.tipo === 'service' ? 'Service' : 'Uso', num(r.inicio), num(r.fin), r.tipo === 'service' ? '' : num(r.fin - r.inicio), r.operador, r.tarea, r.lote, r.nota]);
+  }
+  const txt = filas.map(f => f.map(c => String(c ?? '').replace(/[\t\n]/g, ' ')).join('\t')).join('\n');
+  try { await navigator.clipboard.writeText(txt); toast('Copiado. Pegalo en Excel o Numbers.'); }
+  catch { toast('No se pudo copiar en este celular.'); }
+};
+
+// ---------- instalar como app ----------
+let promptInstalar = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); promptInstalar = e; $('#btn-instalar').hidden = false; });
+const esIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+const instalada = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+if (esIOS && !instalada) $('#btn-instalar').hidden = false;
+$('#btn-instalar').onclick = async () => {
+  if (promptInstalar) { promptInstalar.prompt(); await promptInstalar.userChoice; promptInstalar = null; $('#btn-instalar').hidden = true; }
+  else toast('En Safari: tocá Compartir y después «Agregar a pantalla de inicio».');
+};
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// ---------- arranque ----------
+async function iniciar() {
+  try {
+    store = window.FIREBASE_CONFIG ? await storeFirebase(window.FIREBASE_CONFIG) : storeLocal();
+  } catch (e) {
+    mostrarAviso('No se pudo conectar con la base compartida. Uso el modo prueba en este celular.');
+    store = storeLocal();
+  }
+  store.escuchar(d => { tractores = d.tractores; registros = d.registros; dibujar(); });
+}
+iniciar();
+}
