@@ -1,4 +1,4 @@
- {
+const firebaseConfig = {
   apiKey: "AIzaSyBX6qCtn3nTJzC3sZoT-GWBJfgMfpvJOw4",
   authDomain: "horas-tractores-la-suerte.firebaseapp.com",
   projectId: "horas-tractores-la-suerte",
