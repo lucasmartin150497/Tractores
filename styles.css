@@ -55,7 +55,7 @@ main{max-width:1240px;margin:0 auto;padding:0 max(16px,env(safe-area-inset-right
 :root[data-theme=light] .tr-acts button:first-child{color:var(--verde)}
 .tr-acts button:hover{background:color-mix(in srgb,var(--ink) 6%,transparent)}
 .vacio{grid-column:1/-1;background:var(--card);border:2px dashed var(--line);border-radius:14px;padding:28px 20px;text-align:center}
-.regs{margin-top:28px}
+.regs{margin-top:28px;max-width:880px}
 .regs-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
 h2{font-size:28px}
 .regs-acts{display:flex;gap:8px;flex-wrap:wrap}
