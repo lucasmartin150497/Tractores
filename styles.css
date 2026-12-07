@@ -96,3 +96,7 @@ input:focus,select:focus{outline:3px solid var(--amar);outline-offset:0;border-c
 .toast button{background:none;border:0;color:var(--amar);font-weight:700;min-height:40px;cursor:pointer}
 @media(prefers-reduced-motion:no-preference){.tr .bar i{transition:width .5s ease}.toast{animation:sube .2s ease}}
 @keyframes sube{from{transform:translate(-50%,12px);opacity:0}}
+
+/* Modo solo lectura (equipo): se ocultan los botones de carga */
+body.solo-ver #fab,body.solo-ver #btn-nuevo-tractor,body.solo-ver .tr-acts{display:none}
+body.solo-ver .reg{cursor:default}

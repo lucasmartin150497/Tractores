@@ -1,5 +1,5 @@
 // Guarda la app en el celular para que abra aunque no haya señal en el campo.
-const VERSION = 'tractores-v2';
+const VERSION = 'tractores-v3';
 const ARCHIVOS = [
   './', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'

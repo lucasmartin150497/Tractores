@@ -18,7 +18,7 @@ const leer = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; 
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 const TAREAS = ['Siembra', 'Pulverización', 'Fertilización', 'Cosecha', 'Rastra / labranza', 'Rolo', 'Desmalezado', 'Transporte / acoplado', 'Mixer / hacienda', 'Mantenimiento', 'Otra'];
 
-let tractores = [], registros = [], filtro = null, store = null;
+let tractores = [], registros = [], filtro = null, store = null, puedeEditar = true;
 
 // ---------- datos de ejemplo (solo modo prueba) ----------
 function ejemplo() {
@@ -79,10 +79,22 @@ async function storeFirebase(cfg) {
   const fs = firebase.firestore();
   // Guarda una copia en el celular: se puede cargar sin señal y se sube cuando vuelve.
   try { await fs.enablePersistence({ synchronizeTabs: true }); } catch {}
-  await firebase.auth().signInAnonymously();
+  const auth = firebase.auth();
+  try { await auth.getRedirectResult(); } catch (e) { toast('No se pudo entrar: ' + e.message); }
+  // Cualquiera con el link puede ver. Para cargar y editar hay que entrar con la cuenta de Google autorizada.
+  auth.onAuthStateChanged(u => { puedeEditar = !!(u && !u.isAnonymous); actualizarModo(); });
   const estado = { tractores: [], registros: [] };
   return {
     modo: 'nube',
+    async entrar() {
+      const prov = new firebase.auth.GoogleAuthProvider();
+      try { await auth.signInWithPopup(prov); }
+      catch (e) {
+        if (['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment'].includes(e.code)) await auth.signInWithRedirect(prov);
+        else if (!['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(e.code)) toast('No se pudo entrar: ' + e.message);
+      }
+    },
+    salir() { return auth.signOut(); },
     escuchar(f) {
       for (const col of ['tractores', 'registros']) {
         fs.collection(col).onSnapshot(s => {
@@ -92,10 +104,20 @@ async function storeFirebase(cfg) {
       }
     },
     // Sin "await" para no trabar la app cuando no hay señal: Firebase la sube después.
-    poner(col, obj) { const { id, ...resto } = obj; fs.collection(col).doc(id).set(resto).catch(e => toast('No se guardó: ' + e.message)); return Promise.resolve(); },
-    borrar(col, id) { fs.collection(col).doc(id).delete().catch(e => toast('No se borró: ' + e.message)); return Promise.resolve(); },
+    poner(col, obj) { const { id, ...resto } = obj; fs.collection(col).doc(id).set(resto).catch(e => toast(e.code === 'permission-denied' ? 'Esta cuenta no tiene permiso para cargar datos.' : 'No se guardó: ' + e.message)); return Promise.resolve(); },
+    borrar(col, id) { fs.collection(col).doc(id).delete().catch(e => toast(e.code === 'permission-denied' ? 'Esta cuenta no tiene permiso para borrar.' : 'No se borró: ' + e.message)); return Promise.resolve(); },
     async borrarEjemplos() {}
   };
+}
+
+// ---------- quién puede editar ----------
+function actualizarModo() {
+  const nube = store?.modo === 'nube';
+  document.body.classList.toggle('solo-ver', !puedeEditar);
+  const b = $('#btn-entrar');
+  b.hidden = !nube;
+  b.textContent = puedeEditar ? 'Salir' : 'Entrar';
+  if (store) dibujar();
 }
 
 // ---------- cálculos ----------
@@ -124,8 +146,10 @@ function horometro(v) {
 function dibujarFlota() {
   const el = $('#flota');
   if (!tractores.length) {
-    el.innerHTML = `<div class="vacio"><h3>Todavía no hay tractores</h3><p>Agregá el primero con su horómetro actual y cada cuántas horas le toca service.</p><button class="btn" id="btn-primero">+ Agregar tractor</button></div>`;
-    $('#btn-primero').onclick = () => abrirTractor();
+    el.innerHTML = puedeEditar
+      ? `<div class="vacio"><h3>Todavía no hay tractores</h3><p>Agregá el primero con su horómetro actual y cada cuántas horas le toca service.</p><button class="btn" id="btn-primero">+ Agregar tractor</button></div>`
+      : `<div class="vacio"><h3>Todavía no hay tractores cargados</h3></div>`;
+    if (puedeEditar) $('#btn-primero').onclick = () => abrirTractor();
     return;
   }
   el.innerHTML = tractores.slice().sort((a, b) => a.nombre.localeCompare(b.nombre)).map(t => {
@@ -153,7 +177,7 @@ function dibujarLista() {
     .slice(0, filtro ? 300 : 80);
   $('#regs-titulo').textContent = filtro ? 'Registros de ' + nombreT(filtro) : 'Últimos registros';
   $('#btn-quitar-filtro').hidden = !filtro;
-  if (!lista.length) { $('#lista').innerHTML = `<p class="sin">Sin registros todavía. Tocá «Cargar horas» para empezar.</p>`; return; }
+  if (!lista.length) { $('#lista').innerHTML = `<p class="sin">Sin registros todavía.${puedeEditar ? ' Tocá «Cargar horas» para empezar.' : ''}</p>`; return; }
   let html = '', dia = '';
   for (const r of lista) {
     if (r.fecha !== dia) { dia = r.fecha; html += `<div class="dia">${esc(fmtDia(dia))}</div>`; }
@@ -192,7 +216,8 @@ function dibujar() {
   if (hayEj) mostrarAviso('Estos son datos de ejemplo para que veas cómo funciona.', 'Borrar ejemplos', async () => { await store.borrarEjemplos(); ocultarAviso(); });
   else if ($('#aviso').dataset.tipo === 'ej') ocultarAviso();
   $('#pie').textContent = store?.modo === 'nube'
-    ? 'Datos compartidos con el equipo. Si no hay señal, se guardan en el celular y se suben solos al volver.'
+    ? (puedeEditar ? 'Datos compartidos con el equipo. Si no hay señal, se guardan en el celular y se suben solos al volver.'
+                   : 'Datos compartidos: se actualizan solos. Solo el responsable puede cargar o modificar.')
     : 'Modo prueba: los datos quedan guardados solo en este celular.';
 }
 
@@ -346,17 +371,19 @@ $('#flota').addEventListener('click', e => {
   const id = b.closest('.tr').dataset.id, t = tractores.find(x => x.id === id);
   const act = b.dataset.act;
   if (act === 'filtro') { filtro = filtro === id ? null : id; dibujarFlota(); dibujarLista(); if (filtro) $('.regs').scrollIntoView({ behavior: 'smooth' }); }
+  if (!puedeEditar) return;
   if (act === 'cargar') abrirUso(id);
   if (act === 'service') abrirService(id);
   if (act === 'editar') abrirTractor(t);
 });
 $('#lista').addEventListener('click', e => {
-  const b = e.target.closest('.reg'); if (!b) return;
+  const b = e.target.closest('.reg'); if (!b || !puedeEditar) return;
   const r = registros.find(x => x.id === b.dataset.id); if (!r) return;
   if (r.tipo === 'service') {
     toast('Service del ' + fmtDia(r.fecha).toLowerCase(), 'Borrar', () => borrarReg(r));
   } else abrirUso(null, r);
 });
+$('#btn-entrar').onclick = () => puedeEditar ? store.salir() : store.entrar();
 $('#btn-quitar-filtro').onclick = () => { filtro = null; dibujarFlota(); dibujarLista(); };
 $('#fab').onclick = () => abrirUso();
 $('#btn-nuevo-tractor').onclick = () => abrirTractor();
@@ -390,6 +417,8 @@ async function iniciar() {
     mostrarAviso('No se pudo conectar con la base compartida. Uso el modo prueba en este celular.');
     store = storeLocal();
   }
+  if (store.modo === 'nube' && !firebase.auth().currentUser) puedeEditar = false;
+  actualizarModo();
   store.escuchar(d => { tractores = d.tractores; registros = d.registros; dibujar(); });
 }
 iniciar();
