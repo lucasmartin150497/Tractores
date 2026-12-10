@@ -186,13 +186,10 @@ function estimar(t) {
   for (const p of ps) { const u = porDia[porDia.length - 1]; if (u && u.fecha === p.fecha) { if (p.horas > u.horas) porDia[porDia.length - 1] = p; } else porDia.push(p); }
   const ult = porDia[porDia.length - 1];
   const ant = porDia.length > 1 ? porDia[porDia.length - 2] : null;
-  // Desde la última lectura real se suman siempre PROM_DEFECTO (6) h por día de trabajo.
-  // El promedio real entre las dos últimas lecturas se muestra solo como dato.
-  const prom = PROM_DEFECTO;
-  let promReal = null, conDatos = false;
+  let prom = PROM_DEFECTO, conDatos = false;
   if (ant) {
     const d = diasActivos(t, ant.fecha, ult.fecha);
-    if (d > 0 && ult.horas >= ant.horas) { promReal = (ult.horas - ant.horas) / d; conDatos = true; }
+    if (d > 0 && ult.horas >= ant.horas) { prom = (ult.horas - ant.horas) / d; conDatos = true; }
   }
   const dias = ult.fecha < hoy() ? diasActivos(t, ult.fecha, hoy()) : 0;
   const diasCal = Math.max(0, diasEntre(ult.fecha, hoy()));
@@ -208,7 +205,7 @@ function estimar(t) {
     const a = porDia[i - 1]; const d = a ? diasActivos(t, a.fecha, p.fecha) : 0;
     return { ...p, promTramo: a && d > 0 ? (p.horas - a.horas) / d : null };
   });
-  return { ult, prom, promReal, conDatos, dias, diasCal, parada, estimado, faltan, diasService, fService, estado, int: c.int, ultS: c.ultS, pct: Math.min(100, Math.max(0, (estimado - c.ultS) / c.int * 100)), tramos };
+  return { ult, prom, conDatos, dias, diasCal, parada, estimado, faltan, diasService, fService, estado, int: c.int, ultS: c.ultS, pct: Math.min(100, Math.max(0, (estimado - c.ultS) / c.int * 100)), tramos };
 }
 
 function importBanner() {
@@ -227,7 +224,7 @@ function dibujarHorometros() {
   let cAnt = null;
   const totalHoy = lista.reduce((a, x) => a + x.e.estimado, 0);
   const nPar = lista.filter(x => x.e.parada).length;
-  el.innerHTML = importBanner() + `<p class="horo-res">${centroSel === 'Todos' ? '' : esc(centroSel) + ': '}${lista.length} tractor${lista.length > 1 ? 'es' : ''} · se estima que hoy suman <b>${num(totalHoy)} h</b>.${nPar ? ` <span class="par-res">${nPar} parado${nPar > 1 ? 's' : ''}</span>` : ''} Desde la última lectura se suman ${PROM_DEFECTO} h por cada día de trabajo.</p>
+  el.innerHTML = importBanner() + `<p class="horo-res">${centroSel === 'Todos' ? '' : esc(centroSel) + ': '}${lista.length} tractor${lista.length > 1 ? 'es' : ''} · se estima que hoy suman <b>${num(totalHoy)} h</b>.${nPar ? ` <span class="par-res">${nPar} parado${nPar > 1 ? 's' : ''}</span>` : ''} Sin datos de uso, se calculan ${PROM_DEFECTO} h por día.</p>
   <div class="hlista">` + lista.map(({ t, e }) => {
     const srv = e.estado === 'vencido' ? `Service vencido hace ${num(-e.faltan)} h` : `Faltan ${num(e.faltan)} h para el service`;
     const cuando = e.estado === 'vencido' ? '' : e.parada ? ' · parado, no suma horas' : e.fService ? ` · aprox. ${e.diasService <= 0 ? 'hoy' : e.diasService === 1 ? 'mañana' : 'el ' + fmtCorta(e.fService)}` : '';
@@ -239,7 +236,7 @@ function dibujarHorometros() {
     const banda = p ? `<div class="stop-banda"><b>⛔ PARADO</b> desde ${esc(fmtDia(p.desde).toLowerCase())} (${diasEntre(p.desde, hoy()) + 1} día${diasEntre(p.desde, hoy()) ? 's' : ''}) · ${esc(p.motivo)}${p.nota ? ' — ' + esc(p.nota) : ''}</div>` : '';
     return cab + `<article class="hc tr ${e.estado} ${p ? 'parado' : ''}" data-id="${esc(t.id)}">${banda}
       <div class="hc-top"><div><div class="tr-name">${esc(t.nombre)}</div><div class="tr-mod">${esc(t.modelo || '')}</div></div>
-        <div class="hc-prom">${num(e.prom)} h/día<small>${e.conDatos ? 'real: ' + num(e.promReal) + ' h/día' : 'fijo'}</small></div></div>
+        <div class="hc-prom ${e.conDatos ? '' : 'sd'}">${num(e.prom)} h/día<small>${e.conDatos ? 'promedio real' : 'sin datos'}</small></div></div>
       <div class="horo" aria-label="Horómetro estimado ${num(e.estimado)} horas">${horometro(e.estimado)}</div>
       <div class="hc-ult">${e.diasCal > 0 ? `Estimado hoy · última lectura <b>${num(e.ult.horas)} h</b> el ${esc(fmtCorta(e.ult.fecha))} (+${num(e.prom * e.dias)} h en ${e.dias} día${e.dias === 1 ? '' : 's'} de trabajo${e.diasCal > e.dias ? `, ${e.diasCal - e.dias} parado` : ''})` : `Lectura de hoy`}</div>
       <div class="gauge"><div class="bar"><i style="width:${e.pct.toFixed(1)}%"></i></div>
