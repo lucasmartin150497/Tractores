@@ -219,13 +219,20 @@ function dibujarHorometros() {
     el.innerHTML = importBanner() + `<div class="vacio" style="margin-top:16px"><h3>Todavía no hay tractores${puedeEditar ? '' : ' cargados'}</h3>${puedeEditar ? '<p>Agregá el primero con «+ Tractor».</p>' : ''}</div>`;
     return;
   }
-  const lista = visibles().map(t => ({ t, e: estimar(t) }));
-  if (!lista.length) { el.innerHTML = `<p class="sin">No hay tractores en ${esc(centroSel)}.</p>`; return; }
-  let cAnt = null;
-  const totalHoy = lista.reduce((a, x) => a + x.e.estimado, 0);
-  const nPar = lista.filter(x => x.e.parada).length;
-  el.innerHTML = importBanner() + `<p class="horo-res">${centroSel === 'Todos' ? '' : esc(centroSel) + ': '}${lista.length} tractor${lista.length > 1 ? 'es' : ''} · se estima que hoy suman <b>${num(totalHoy)} h</b>.${nPar ? ` <span class="par-res">${nPar} parado${nPar > 1 ? 's' : ''}</span>` : ''} Sin datos de uso, se calculan ${PROM_DEFECTO} h por día.</p>
-  <div class="hlista">` + lista.map(({ t, e }) => {
+  let lista = visibles().map(t => ({ t, e: estimar(t) }));
+  // Pantalla principal: solo la tabla resumen. Al tocar un tractor se abre su detalle.
+  const det = detalle ? tractores.find(t => t.id === detalle) : null;
+  if (!det) {
+    detalle = null;
+    el.innerHTML = importBanner() + (lista.length ? tablaResumen(lista) : `<p class="sin">No hay tractores en ${esc(centroSel)}.</p>`);
+    return;
+  }
+  lista = [{ t: det, e: estimar(det) }];
+  abiertos.add(det.id);
+  let cAnt = centroDe(det);
+  el.innerHTML = `<button class="volver" data-act="volver">← Todos los tractores</button>
+  <p class="det-centro">${esc(centroDe(det))}</p>
+  <div class="hlista det">` + lista.map(({ t, e }) => {
     const srv = e.estado === 'vencido' ? `Service vencido hace ${num(-e.faltan)} h` : `Faltan ${num(e.faltan)} h para el service`;
     const cuando = e.estado === 'vencido' ? '' : e.parada ? ' · parado, no suma horas' : e.fService ? ` · aprox. ${e.diasService <= 0 ? 'hoy' : e.diasService === 1 ? 'mañana' : 'el ' + fmtCorta(e.fService)}` : '';
     const abierto = abiertos.has(t.id);
@@ -251,6 +258,22 @@ function dibujarHorometros() {
   }).join('') + '</div>';
 }
 const abiertos = new Set();
+let detalle = null;
+
+function tablaResumen(lista) {
+  const filas = lista.map(({ t, e }) => {
+    const prox = e.ultS + e.int;
+    const falta = e.faltan < 0 ? `Vencido ${num(-e.faltan)} h` : `${num(e.faltan)} h`;
+    return `<tr class="${e.estado}" data-act="abrir" data-id="${esc(t.id)}" tabindex="0">
+      <td><b>${esc(t.nombre)}</b>${e.parada ? ' <span class="r-stop">⛔ Parado</span>' : ''}<span class="r-cm">${esc(centroDe(t))}</span></td>
+      <td class="r-c">${esc(centroDe(t))}</td>
+      <td class="n">${num(e.estimado)}</td>
+      <td class="n">${num(prox)}</td>
+      <td class="n r-f">${falta}</td></tr>`;
+  }).join('');
+  return `<div class="resumen-wrap"><table class="resumen"><thead><tr><th>Tractor</th><th class="r-c">Centro</th><th class="n">Horas actuales</th><th class="n">Próximo service</th><th class="n">Falta</th></tr></thead><tbody>${filas}</tbody></table></div>
+  <p class="r-nota">Tocá un tractor para ver el detalle.</p>`;
+}
 
 function dibujarCentros() {
   const hay = tractores.some(t => centroDe(t) === 'Sin centro');
@@ -542,6 +565,8 @@ $('#vista-horo').addEventListener('click', e => {
     return;
   }
   const b = e.target.closest('[data-act]'); if (!b) return;
+  if (b.dataset.act === 'abrir') { detalle = b.dataset.id; dibujarHorometros(); scrollTo({ top: 0 }); return; }
+  if (b.dataset.act === 'volver') { detalle = null; dibujarHorometros(); scrollTo({ top: 0 }); return; }
   const id = b.closest('.hc').dataset.id;
   if (b.dataset.act === 'ver') { abiertos.has(id) ? abiertos.delete(id) : abiertos.add(id); dibujarHorometros(); return; }
   if (!puedeEditar) return;
@@ -558,6 +583,9 @@ $('#vista-horo').addEventListener('click', e => {
     store.borrar('lecturas', l.id);
     toast('Lectura borrada', 'Deshacer', () => store.poner('lecturas', l));
   }
+});
+$('#vista-horo').addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-act=abrir]')) { e.preventDefault(); e.target.click(); }
 });
 let stopT = null, stopModo = 'stop';
 function abrirStop(id) {

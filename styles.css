@@ -149,3 +149,24 @@ body.solo-ver .hc-acts .btn.stop,body.solo-ver .hc-acts .btn.marcha{display:none
 .hc-acts [data-act=lectura]{flex:1 1 100%}
 .hc-acts .btn.stop,.hc-acts .btn.marcha{flex:1 1 0}
 .importar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;background:color-mix(in srgb,var(--amar) 30%,var(--card));border-radius:12px;padding:12px 14px;margin-top:14px}
+/* Tabla resumen para encargados */
+.resumen-wrap{margin-top:14px;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.resumen{width:100%;border-collapse:collapse}
+.resumen th{text-align:left;font:600 14px Barlow,sans-serif;color:var(--mute);padding:12px 14px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--ink) 4%,var(--card))}
+.resumen td{padding:14px;border-bottom:1px solid var(--line);vertical-align:middle}
+.resumen tbody tr:last-child td{border-bottom:0}
+.resumen tbody tr{cursor:pointer}
+.resumen tbody tr:hover{background:color-mix(in srgb,var(--amar) 12%,var(--card))}
+.resumen tbody tr:focus-visible{outline:3px solid var(--amar);outline-offset:-3px}
+.resumen .n{text-align:right}
+.resumen td.n{white-space:nowrap;font:700 20px "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.resumen .r-cm{display:none}
+.r-stop{color:var(--rojo);font-size:13px;font-weight:600;white-space:nowrap}
+.resumen tr.pronto .r-f{color:var(--naranja)}
+.resumen tr.vencido .r-f{color:var(--rojo)}
+.r-nota{color:var(--mute);font-size:14px;margin:8px 0 0}
+.volver{margin-top:14px;background:var(--card);border:1px solid var(--line);border-radius:999px;min-height:44px;padding:0 16px;font-weight:600;cursor:pointer}
+.volver:focus-visible{outline:3px solid var(--amar);outline-offset:2px}
+.det-centro{margin:12px 0 0;color:var(--mute);font-weight:600}
+.hlista.det{grid-template-columns:minmax(0,640px)}
+@media(max-width:600px){.resumen .r-c{display:none}.resumen .r-cm{display:block;color:var(--mute);font-size:13px}.resumen th,.resumen td{padding:10px 8px}.resumen th{font-size:13px}.resumen td.n{font-size:18px}}
