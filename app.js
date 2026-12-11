@@ -700,7 +700,7 @@ $('#btn-instalar').onclick = async () => {
   if (promptInstalar) { promptInstalar.prompt(); await promptInstalar.userChoice; promptInstalar = null; $('#btn-instalar').hidden = true; }
   else toast('En Safari: tocá Compartir y después «Agregar a pantalla de inicio».');
 };
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
 
 // ---------- arranque ----------
 async function iniciar() {

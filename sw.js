@@ -1,5 +1,5 @@
 // Guarda la app en el celular para que abra aunque no haya señal en el campo.
-const VERSION = 'tractores-v-resumen-1';
+const VERSION = 'tractores-v-resumen-2';
 const ARCHIVOS = [
   './', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'
@@ -24,7 +24,8 @@ self.addEventListener('fetch', e => {
   // Archivos propios: primero la red (para recibir actualizaciones), si no hay señal, la copia guardada.
   if (url.origin === location.origin) {
     e.respondWith(
-      fetch(req).then(r => {
+      // no-cache: siempre pregunta a GitHub si hay una versión nueva (si no hay señal, usa la guardada).
+      fetch(req, { cache: 'no-cache' }).then(r => {
         const copia = r.clone();
         caches.open(VERSION).then(c => c.put(req, copia));
         return r;
