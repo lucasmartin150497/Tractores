@@ -178,7 +178,7 @@ function calc(t) {
   const estado = faltan < 0 ? 'vencido' : faltan <= int * 0.15 ? 'pronto' : 'ok';
   return { actual, ultS, int, usadas, faltan, h30, estado, pct: Math.min(100, Math.max(0, usadas / int * 100)) };
 }
-const nombreT = id => tractores.find(t => t.id === id)?.nombre || 'Tractor borrado';
+const nombreT = id => tractores.find(t => t.id === id)?.nombre || (String(id).startsWith('sin:') ? String(id).slice(4) : 'Tractor borrado');
 
 // ---------- horómetros: lecturas, promedio y estimación ----------
 // Todos los datos conocidos del horómetro de un tractor, ordenados por fecha.
@@ -270,7 +270,7 @@ function dibujarHorometros() {
     const cuando = e.estado === 'vencido' ? '' : e.parada ? ' · parado, no suma horas' : e.fService ? ` · aprox. ${e.diasService <= 0 ? 'hoy' : e.diasService === 1 ? 'mañana' : 'el ' + fmtCorta(e.fService)}` : '';
     const abierto = abiertos.has(t.id);
     const histPar = paradas.filter(x => x.tractorId === t.id).sort((a, b) => (a.desde < b.desde ? 1 : -1)).map(x => `<li class="hp"><span>${esc(fmtCorta(x.desde))}</span><b>STOP</b><em>${esc(x.motivo)}${x.nota ? ' — ' + esc(x.nota) : ''}</em><small>${x.hasta ? 'hasta ' + esc(fmtCorta(x.hasta)) : 'sigue parado'}</small>${puedeEditar ? `<button class="x" data-act="borrar-parada" data-pid="${esc(x.id)}" aria-label="Borrar parada">×</button>` : ''}</li>`).join('');
-    const hist = e.tramos.slice().reverse().map(p => `<li><span>${esc(fmtCorta(p.fecha))}</span><b>${num(p.horas)} h</b><em>${p.promTramo != null ? num(p.promTramo) + ' h/día' : ''}</em><small>${p.origen === 'lectura' ? 'Lectura' : p.origen === 'alta' ? 'Alta' : p.origen === 'service' ? 'Service' : 'Uso'}</small>${puedeEditar && p.origen === 'lectura' ? `<button class="x" data-act="borrar-lectura" data-lid="${esc(p.id)}" aria-label="Borrar lectura">×</button>` : ''}</li>`).join('');
+    const hist = e.tramos.slice().reverse().map(p => `<li><span>${esc(fmtCorta(p.fecha))}</span><b>${num(p.horas)} h</b><em>${p.promTramo != null ? num(p.promTramo) + ' h/día' : ''}</em><small>${p.origen === 'lectura' ? 'Lectura' : p.origen === 'alta' ? 'Alta' : p.origen === 'service' ? 'Service' : 'Uso'}</small>${puedeEditar && p.origen === 'lectura' && !String(p.id).startsWith('cl-') ? `<button class="x" data-act="borrar-lectura" data-lid="${esc(p.id)}" aria-label="Borrar lectura">×</button>` : ''}</li>`).join('');
     const cab = centroSel === 'Todos' && centroDe(t) !== cAnt ? `<h2 class="centro-tit">${esc(cAnt = centroDe(t))}</h2>` : '';
     const p = e.parada;
     const banda = p ? `<div class="stop-banda"><b>⛔ PARADO</b> desde ${esc(fmtDia(p.desde).toLowerCase())} (${diasEntre(p.desde, hoy()) + 1} día${diasEntre(p.desde, hoy()) ? 's' : ''}) · ${esc(p.motivo)}${p.nota ? ' — ' + esc(p.nota) : ''}</div>` : '';
@@ -557,15 +557,15 @@ $('#f-service').onsubmit = async e => {
 function dibujarServices() {
   const el = $('#vista-service'); if (!el) return;
   const ids = new Set(visibles().map(t => t.id));
-  const l = registros.filter(r => r.tipo === 'service' && ids.has(r.tractorId))
+  const l = registros.filter(r => r.tipo === 'service' && (ids.has(r.tractorId) || (centroSel === 'Todos' && String(r.tractorId).startsWith('sin:'))))
     .sort((a, b) => (b.fecha > a.fecha ? 1 : b.fecha < a.fecha ? -1 : (b.ts || 0) - (a.ts || 0)));
   el.innerHTML = `<div class="sv-head"><h2>Historial de service</h2><button class="btn ed" data-sv="nuevo">🔧 Registrar service</button></div>` +
     (l.length ? `<div class="sv-lista">` + l.map(r => {
       const t = tractores.find(x => x.id === r.tractorId);
-      const mini = typeof r.mini === 'string' && r.mini.startsWith('data:image/') ? r.mini : '';
+      const mini = typeof r.mini === 'string' && r.mini.startsWith('data:image/') ? r.mini : (r.fotoUrl || '');
       return `<button class="sv" data-sv="ver" data-id="${esc(r.id)}">
         ${mini ? `<img src="${esc(mini)}" alt="">` : `<span class="sv-sin">Sin foto</span>`}
-        <span class="sv-txt"><b>${esc(t?.nombre || 'Tractor borrado')}</b><small>${esc(t ? lugarDe(t) : '')}</small>
+        <span class="sv-txt"><b>${esc(t?.nombre || nombreT(r.tractorId))}</b><small>${esc(t ? lugarDe(t) : '')}</small>
         <span>${esc(fmtDia(r.fecha))} · a las ${num(r.fin)} h</span>${r.nota ? `<em>${esc(r.nota)}</em>` : ''}</span></button>`;
     }).join('') + `</div>` : `<p class="sin">Todavía no hay services registrados${centroSel !== 'Todos' ? ' en ' + esc(centroSel) : ''}.</p>`);
 }
@@ -573,13 +573,13 @@ let svAbierto = null;
 async function abrirFoto(r) {
   svAbierto = r;
   const t = tractores.find(x => x.id === r.tractorId);
-  $('#foto-tit').textContent = 'Service — ' + (t?.nombre || 'Tractor borrado');
-  $('#foto-txt').textContent = `${fmtDia(r.fecha)} · a las ${num(r.fin)} h${r.nota ? ' · ' + r.nota : ''}`;
+  $('#foto-tit').textContent = 'Service — ' + (t?.nombre || nombreT(r.tractorId));
+  $('#foto-txt').textContent = `${fmtDia(r.fecha)} · a las ${num(r.fin)} h${r.nota ? '\n' + r.nota : ''}${r.fuente === 'claude' ? '\nCargado desde el chat con Claude.' : ''}`;
   const img = $('#foto-img');
-  const mini = typeof r.mini === 'string' && r.mini.startsWith('data:image/') ? r.mini : '';
+  const mini = typeof r.mini === 'string' && r.mini.startsWith('data:image/') ? r.mini : (r.fotoUrl || '');
   img.hidden = !mini; if (mini) img.src = mini; else img.removeAttribute('src');
-  $('#foto-sin').hidden = !!r.fotoId;
-  const b = $('#foto-borrar'); b.hidden = !puedeEditar; b.classList.remove('seguro'); b.textContent = 'Borrar service';
+  $('#foto-sin').hidden = !!(r.fotoId || r.fotoUrl);
+  const b = $('#foto-borrar'); b.hidden = !puedeEditar || r.fuente === 'claude'; b.classList.remove('seguro'); b.textContent = 'Borrar service';
   $('#dlg-foto').showModal();
   if (r.fotoId) {
     try {
@@ -822,6 +822,41 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 }
 
 // ---------- arranque ----------
+// ---------- historial cargado por Claude (datos/historial.json) ----------
+// Services y lecturas que Lucas manda por el chat. Se suman a lo de la base y los ven todos.
+let base = { tractores: [], registros: [], lecturas: [], paradas: [] }, historial = { services: [], lecturas: [] };
+const normNombre = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+const fotoOk = f => typeof f === 'string' && /^fotos\/[\w.-]+\.(jpe?g|png|webp)$/i.test(f);
+function idDe(e) {
+  if (e.tractorId && base.tractores.some(t => t.id === e.tractorId)) return e.tractorId;
+  const n = normNombre(e.tractor);
+  return base.tractores.find(t => normNombre(t.nombre) === n)?.id || 'sin:' + n;
+}
+function combinar() {
+  tractores = base.tractores;
+  const sv = (historial.services || []).filter(e => e && e.id && e.fecha && !isNaN(numero(e.horas))).map(e => ({
+    id: 'cl-' + e.id, tipo: 'service', tractorId: idDe(e), tractorNombre: e.tractor, fecha: e.fecha, inicio: numero(e.horas), fin: numero(e.horas),
+    operador: '', tarea: 'Service', lote: '', nota: String(e.nota || ''), ts: Date.parse(e.fecha) || 0, fuente: 'claude',
+    fotoUrl: fotoOk(e.foto) ? e.foto : '', mini: ''
+  }));
+  const lc = (historial.lecturas || []).filter(e => e && e.id && e.fecha && !isNaN(numero(e.horas))).map(e => ({
+    id: 'cl-' + e.id, tractorId: idDe(e), fecha: e.fecha, horas: numero(e.horas), ts: Date.parse(e.fecha) || 0, fuente: 'claude'
+  }));
+  registros = (base.registros || []).concat(sv);
+  lecturas = (base.lecturas || []).concat(lc);
+  paradas = base.paradas || [];
+  dibujar();
+}
+async function cargarHistorial() {
+  try {
+    const r = await fetch('datos/historial.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return;
+    const j = await r.json();
+    historial = { services: Array.isArray(j.services) ? j.services : [], lecturas: Array.isArray(j.lecturas) ? j.lecturas : [] };
+    combinar();
+  } catch {}
+}
+
 async function iniciar() {
   try {
     store = window.FIREBASE_CONFIG ? await storeFirebase(window.FIREBASE_CONFIG) : storeLocal();
@@ -831,7 +866,8 @@ async function iniciar() {
   }
   if (store.modo === 'nube' && !firebase.auth().currentUser) puedeEditar = false;
   actualizarModo();
-  store.escuchar(d => { tractores = d.tractores; registros = d.registros; lecturas = d.lecturas || []; paradas = d.paradas || []; dibujar(); });
+  store.escuchar(d => { base = d; combinar(); });
+  cargarHistorial();
 }
 iniciar();
 }
