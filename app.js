@@ -498,16 +498,30 @@ $('#f-uso').onsubmit = e => {
 };
 
 const horoHoy = id => { const t = tractores.find(x => x.id === id); return t ? Math.round(estimar(t).estimado * 10) / 10 : ''; };
-function abrirService(tractorId) {
+const fotoOk = f => typeof f === 'string' && /^fotos\/[\w.-]+\.(jpe?g|png|webp)$/i.test(f);
+// svEdit: el service que se está modificando (null = uno nuevo).
+let svEdit = null, fotoVieja = false;
+function abrirService(tractorId, r) {
   if (!tractores.length) { abrirTractor(); return; }
-  $('#s-tractor').innerHTML = opcionesTractor(tractorId || tractores[0].id);
-  $('#s-fecha').value = hoy();
-  $('#s-horo').value = horoHoy($('#s-tractor').value);
-  $('#s-nota').value = ''; $('#s-err').textContent = '';
+  svEdit = r || null;
+  const tid = r ? (tractores.some(t => t.id === r.tractorId) ? r.tractorId : tractores[0].id) : (tractorId || tractores[0].id);
+  $('#s-tractor').innerHTML = opcionesTractor(tid);
+  $('#s-titulo').textContent = r ? 'Modificar service' : 'Registrar service';
+  $('#f-service button[type=submit]').textContent = r ? 'Guardar cambios' : 'Guardar service';
+  $('#s-fecha').value = r ? r.fecha : hoy();
+  $('#s-horo').value = r ? r.fin : horoHoy(tid);
+  $('#s-nota').value = r ? r.nota || '' : ''; $('#s-err').textContent = '';
   quitarFoto();
+  // Si ya tenía foto, se muestra y se puede quitar o cambiar por otra.
+  const mini = r && (typeof r.mini === 'string' && r.mini.startsWith('data:image/') ? r.mini : (fotoOk(r.fotoUrl) ? r.fotoUrl : ''));
+  if (r && (r.fotoId || fotoOk(r.fotoUrl))) {
+    fotoVieja = true;
+    if (mini) $('#s-prev').src = mini;
+    $('#s-prev-box').hidden = false; $('#s-recortar').hidden = true;
+  }
   $('#dlg-service').showModal();
 }
-$('#s-tractor').onchange = () => { $('#s-horo').value = horoHoy($('#s-tractor').value); };
+$('#s-tractor').onchange = () => { if (!svEdit) $('#s-horo').value = horoHoy($('#s-tractor').value); };
 // Achica la foto para guardarla en la base (un documento admite hasta 1 MB).
 function achicarFoto(file, lado, calidad) {
   return new Promise((ok, mal) => {
@@ -527,7 +541,7 @@ function achicarFoto(file, lado, calidad) {
 // La foto elegida (o recortada) queda acá hasta guardar el service.
 let fotoElegida = null, fotoOriginal = null, cropper = null;
 function quitarFoto() {
-  fotoElegida = fotoOriginal = null;
+  fotoElegida = fotoOriginal = null; fotoVieja = false; $('#s-recortar').hidden = false;
   $('#s-foto').value = ''; $('#s-prev-box').hidden = true; $('#s-prev').removeAttribute('src');
 }
 async function mostrarPrevia() {
@@ -551,7 +565,7 @@ function cerrarRecorte() { if (cropper) { cropper.destroy(); cropper = null; } $
 $('#s-foto').onchange = () => {
   const f = $('#s-foto').files[0]; if (!f) return;
   $('#s-err').textContent = '';
-  fotoOriginal = fotoElegida = f;
+  fotoOriginal = fotoElegida = f; fotoVieja = false; $('#s-recortar').hidden = false;
   mostrarPrevia();
   abrirRecorte();
 };
@@ -570,7 +584,13 @@ $('#f-service').onsubmit = async e => {
   const h = numero($('#s-horo').value);
   if (isNaN(h)) { $('#s-err').textContent = 'Poné el horómetro del service.'; return; }
   const btn = $('#f-service button[type=submit]');
-  const r = { id: nuevoId(), tipo: 'service', tractorId: $('#s-tractor').value, fecha: $('#s-fecha').value || hoy(), inicio: h, fin: h, operador: '', tarea: 'Service', lote: '', nota: $('#s-nota').value.trim(), ts: Date.now() };
+  const ant = svEdit, deClaude = ant?.fuente === 'claude';
+  const r = { id: ant && !deClaude ? ant.id : nuevoId(), tipo: 'service', tractorId: $('#s-tractor').value, fecha: $('#s-fecha').value || hoy(), inicio: h, fin: h, operador: '', tarea: 'Service', lote: '', nota: $('#s-nota').value.trim(), ts: ant && !deClaude ? ant.ts || Date.now() : Date.now() };
+  // Al modificar sin tocar la foto, se conserva la que tenía.
+  if (ant && fotoVieja) {
+    if (ant.fotoId) { r.fotoId = ant.fotoId; r.mini = ant.mini || ''; }
+    else if (fotoOk(ant.fotoUrl)) r.fotoUrl = ant.fotoUrl;
+  }
   const f = fotoElegida;
   if (f) {
     btn.disabled = true; btn.textContent = 'Preparando foto…';
@@ -586,8 +606,15 @@ $('#f-service').onsubmit = async e => {
     btn.disabled = false; btn.textContent = 'Guardar service';
   }
   store.poner('registros', r);
+  if (ant) {
+    // La foto anterior se borra si se quitó o se cambió por otra.
+    if (ant.fotoId && r.fotoId !== ant.fotoId && !deClaude) store.borrar('fotos', ant.fotoId);
+    // Los cargados desde el chat no se pueden cambiar en el archivo: se ocultan y queda esta copia.
+    if (deClaude) store.poner('registros', { id: 'oc-' + ant.id, tipo: 'oculta', oculta: ant.id, ts: Date.now() });
+  }
+  svEdit = null;
   $('#dlg-service').close();
-  toast('Service registrado en ' + nombreT(r.tractorId));
+  toast(ant ? 'Service modificado' : 'Service registrado en ' + nombreT(r.tractorId));
 };
 
 // ---------- historial de service ----------
@@ -599,7 +626,7 @@ function dibujarServices() {
   el.innerHTML = `<div class="sv-head"><h2>Historial de service</h2><button class="btn sv-nuevo" data-sv="nuevo">🔧 Registrar service</button></div>` +
     (l.length ? `<div class="sv-lista">` + l.map(r => {
       const t = tractores.find(x => x.id === r.tractorId);
-      const mini = typeof r.mini === 'string' && r.mini.startsWith('data:image/') ? r.mini : (r.fotoUrl || '');
+      const mini = typeof r.mini === 'string' && r.mini.startsWith('data:image/') ? r.mini : (fotoOk(r.fotoUrl) ? r.fotoUrl : '');
       return `<button class="sv" data-sv="ver" data-id="${esc(r.id)}">
         ${mini ? `<img src="${esc(mini)}" alt="">` : `<span class="sv-sin">Sin foto</span>`}
         <span class="sv-txt"><b>${esc(t?.nombre || nombreT(r.tractorId))}</b><small>${esc(t ? lugarDe(t) : '')}</small>
@@ -613,10 +640,11 @@ async function abrirFoto(r) {
   $('#foto-tit').textContent = 'Service — ' + (t?.nombre || nombreT(r.tractorId));
   $('#foto-txt').textContent = `${fmtDia(r.fecha)} · a las ${num(r.fin)} h${r.nota ? '\n' + r.nota : ''}${r.fuente === 'claude' ? '\nCargado desde el chat con Claude.' : ''}`;
   const img = $('#foto-img');
-  const mini = typeof r.mini === 'string' && r.mini.startsWith('data:image/') ? r.mini : (r.fotoUrl || '');
+  const mini = typeof r.mini === 'string' && r.mini.startsWith('data:image/') ? r.mini : (fotoOk(r.fotoUrl) ? r.fotoUrl : '');
   img.hidden = !mini; if (mini) img.src = mini; else img.removeAttribute('src');
   $('#foto-sin').hidden = !!(r.fotoId || r.fotoUrl);
-  const b = $('#foto-borrar'); b.hidden = !puedeEditar || r.fuente === 'claude'; b.classList.remove('seguro'); b.textContent = 'Borrar service';
+  const b = $('#foto-borrar'); b.hidden = !puedeEditar; b.classList.remove('seguro'); b.textContent = 'Borrar service';
+  $('#foto-editar').hidden = !puedeEditar;
   $('#dlg-foto').showModal();
   if (r.fotoId) {
     try {
@@ -628,11 +656,12 @@ async function abrirFoto(r) {
 $('#foto-borrar').onclick = () => {
   const b = $('#foto-borrar'), r = svAbierto; if (!r) return;
   if (!b.classList.contains('seguro')) { b.classList.add('seguro'); b.textContent = 'Sí, borrar'; return; }
-  store.borrar('registros', r.id);
-  if (r.fotoId) store.borrar('fotos', r.fotoId);
+  if (r.fuente === 'claude') store.poner('registros', { id: 'oc-' + r.id, tipo: 'oculta', oculta: r.id, ts: Date.now() });
+  else { store.borrar('registros', r.id); if (r.fotoId) store.borrar('fotos', r.fotoId); }
   $('#dlg-foto').close();
   toast('Service borrado');
 };
+$('#foto-editar').onclick = () => { const r = svAbierto; if (!r || !puedeEditar) return; $('#dlg-foto').close(); abrirService(null, r); };
 $('#vista-service').addEventListener('click', e => {
   const b = e.target.closest('[data-sv]'); if (!b) return;
   if (b.dataset.sv === 'nuevo') {
@@ -867,7 +896,6 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 // Services y lecturas que Lucas manda por el chat. Se suman a lo de la base y los ven todos.
 let base = { tractores: [], registros: [], lecturas: [], paradas: [] }, historial = { services: [], lecturas: [] };
 const normNombre = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
-const fotoOk = f => typeof f === 'string' && /^fotos\/[\w.-]+\.(jpe?g|png|webp)$/i.test(f);
 function idDe(e) {
   if (e.tractorId && base.tractores.some(t => t.id === e.tractorId)) return e.tractorId;
   const n = normNombre(e.tractor);
@@ -883,7 +911,9 @@ function combinar() {
   const lc = (historial.lecturas || []).filter(e => e && e.id && e.fecha && !isNaN(numero(e.horas))).map(e => ({
     id: 'cl-' + e.id, tractorId: idDe(e), fecha: e.fecha, horas: numero(e.horas), ts: Date.parse(e.fecha) || 0, fuente: 'claude'
   }));
-  registros = (base.registros || []).concat(sv);
+  // Services del chat que Lucas borró o modificó desde la app.
+  const ocultas = new Set((base.registros || []).filter(r => r.tipo === 'oculta').map(r => r.oculta));
+  registros = (base.registros || []).filter(r => r.tipo !== 'oculta').concat(sv.filter(r => !ocultas.has(r.id)));
   lecturas = (base.lecturas || []).concat(lc);
   paradas = base.paradas || [];
   dibujar();

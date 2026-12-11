@@ -1,5 +1,5 @@
 // Guarda la app en el celular para que abra aunque no haya señal en el campo.
-const VERSION = 'tractores-20261211i';
+const VERSION = 'tractores-20261211j';
 const ARCHIVOS = [
   './', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.webmanifest',
   'lib/cropper.min.js', 'lib/cropper.min.css', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'

@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="lib/cropper.min.css?v=1.6.2">
-<link rel="stylesheet" href="styles.css?v=20261211i">
+<link rel="stylesheet" href="styles.css?v=20261211j">
 </head>
 <body>
 <header class="top">
@@ -62,7 +62,7 @@
   </div>
 
   <p class="pie" id="pie"></p>
-  <p class="pie" id="version">Versión 20261211i</p>
+  <p class="pie" id="version">Versión 20261211j</p>
 </main>
 
 <button class="fab" id="fab">+ Cargar horas</button>
@@ -95,7 +95,7 @@
 <!-- Service -->
 <dialog id="dlg-service">
   <form method="dialog" id="f-service">
-    <h3>Registrar service</h3>
+    <h3 id="s-titulo">Registrar service</h3>
     <label>Tractor<select id="s-tractor" required></select></label>
     <div class="dos">
       <label>Fecha<input type="date" id="s-fecha" required></label>
@@ -183,6 +183,7 @@
     <div class="f-acts">
       <button type="button" class="btn peligro" id="foto-borrar" hidden>Borrar service</button>
       <span class="sep"></span>
+      <button type="button" class="btn ghost" id="foto-editar" hidden>✏️ Modificar</button>
       <button type="button" class="btn" data-cerrar>Cerrar</button>
     </div>
   </div>
@@ -208,7 +209,7 @@
 <div class="toast" id="toast" role="status" hidden></div>
 
 <script src="lib/cropper.min.js?v=1.6.2"></script>
-<script src="config.js?v=20261211i"></script>
-<script src="app.js?v=20261211i"></script>
+<script src="config.js?v=20261211j"></script>
+<script src="app.js?v=20261211j"></script>
 </body>
 </html>
