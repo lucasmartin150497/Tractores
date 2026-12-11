@@ -504,7 +504,7 @@ function abrirService(tractorId) {
   $('#s-fecha').value = hoy();
   $('#s-horo').value = horoHoy($('#s-tractor').value);
   $('#s-nota').value = ''; $('#s-err').textContent = '';
-  $('#s-foto').value = ''; $('#s-prev').hidden = true; $('#s-prev').removeAttribute('src');
+  quitarFoto();
   $('#dlg-service').showModal();
 }
 $('#s-tractor').onchange = () => { $('#s-horo').value = horoHoy($('#s-tractor').value); };
@@ -524,10 +524,46 @@ function achicarFoto(file, lado, calidad) {
     img.src = url;
   });
 }
-$('#s-foto').onchange = async () => {
-  const f = $('#s-foto').files[0]; if (!f) { $('#s-prev').hidden = true; return; }
-  try { $('#s-prev').src = await achicarFoto(f, 480, 0.7); $('#s-prev').hidden = false; }
+// La foto elegida (o recortada) queda acá hasta guardar el service.
+let fotoElegida = null, fotoOriginal = null, cropper = null;
+function quitarFoto() {
+  fotoElegida = fotoOriginal = null;
+  $('#s-foto').value = ''; $('#s-prev-box').hidden = true; $('#s-prev').removeAttribute('src');
+}
+async function mostrarPrevia() {
+  try { $('#s-prev').src = await achicarFoto(fotoElegida, 480, 0.7); $('#s-prev-box').hidden = false; }
   catch (e) { $('#s-err').textContent = e.message; }
+}
+function abrirRecorte() {
+  if (!fotoOriginal) return;
+  if (!window.Cropper) { $('#s-err').textContent = 'No se pudo abrir el recorte. Se usa la foto entera.'; return; }
+  const img = $('#rec-img');
+  if (img.dataset.url) URL.revokeObjectURL(img.dataset.url);
+  img.dataset.url = URL.createObjectURL(fotoOriginal);
+  img.src = img.dataset.url;
+  $('#dlg-recorte').showModal();
+  if (cropper) { cropper.destroy(); cropper = null; }
+  img.onload = () => {
+    cropper = new Cropper(img, { viewMode: 1, autoCropArea: 0.9, background: false, responsive: true, checkOrientation: true, movable: true, zoomable: true, rotatable: true });
+  };
+}
+function cerrarRecorte() { if (cropper) { cropper.destroy(); cropper = null; } $('#dlg-recorte').close(); }
+$('#s-foto').onchange = () => {
+  const f = $('#s-foto').files[0]; if (!f) return;
+  $('#s-err').textContent = '';
+  fotoOriginal = fotoElegida = f;
+  mostrarPrevia();
+  abrirRecorte();
+};
+$('#s-recortar').onclick = abrirRecorte;
+$('#s-quitar').onclick = quitarFoto;
+$('#rec-girar').onclick = () => cropper?.rotate(90);
+$('#rec-toda').onclick = () => { fotoElegida = fotoOriginal; cerrarRecorte(); mostrarPrevia(); };
+$('#rec-ok').onclick = () => {
+  if (!cropper) { cerrarRecorte(); return; }
+  const c = cropper.getCroppedCanvas({ maxWidth: 2400, maxHeight: 2400, fillColor: '#fff', imageSmoothingQuality: 'high' });
+  if (!c) { cerrarRecorte(); return; }
+  c.toBlob(b => { if (b) fotoElegida = b; cerrarRecorte(); mostrarPrevia(); }, 'image/jpeg', 0.9);
 };
 $('#f-service').onsubmit = async e => {
   e.preventDefault();
@@ -535,7 +571,7 @@ $('#f-service').onsubmit = async e => {
   if (isNaN(h)) { $('#s-err').textContent = 'Poné el horómetro del service.'; return; }
   const btn = $('#f-service button[type=submit]');
   const r = { id: nuevoId(), tipo: 'service', tractorId: $('#s-tractor').value, fecha: $('#s-fecha').value || hoy(), inicio: h, fin: h, operador: '', tarea: 'Service', lote: '', nota: $('#s-nota').value.trim(), ts: Date.now() };
-  const f = $('#s-foto').files[0];
+  const f = fotoElegida;
   if (f) {
     btn.disabled = true; btn.textContent = 'Preparando foto…';
     try {

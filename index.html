@@ -15,7 +15,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=20261211h">
+<link rel="stylesheet" href="lib/cropper.min.css?v=1.6.2">
+<link rel="stylesheet" href="styles.css?v=20261211i">
 </head>
 <body>
 <header class="top">
@@ -61,7 +62,7 @@
   </div>
 
   <p class="pie" id="pie"></p>
-  <p class="pie" id="version">Versión 20261211h</p>
+  <p class="pie" id="version">Versión 20261211i</p>
 </main>
 
 <button class="fab" id="fab">+ Cargar horas</button>
@@ -102,7 +103,10 @@
     </div>
     <label>Qué se hizo<textarea id="s-nota" rows="2" placeholder="Aceite, filtros, engrase…"></textarea></label>
     <label>Foto (opcional)<input type="file" id="s-foto" accept="image/*"></label>
-    <img id="s-prev" class="s-prev" hidden alt="Vista previa de la foto">
+    <div class="s-prev-box" id="s-prev-box" hidden>
+      <img id="s-prev" class="s-prev" alt="Vista previa de la foto">
+      <div class="s-prev-acts"><button type="button" class="chip" id="s-recortar">✂️ Recortar / girar</button><button type="button" class="chip" id="s-quitar">Quitar foto</button></div>
+    </div>
     <p class="err" id="s-err"></p>
     <div class="f-acts">
       <button type="button" class="btn ghost" data-cerrar>Cancelar</button>
@@ -184,12 +188,27 @@
   </div>
 </dialog>
 
+<dialog id="dlg-recorte" class="recorte">
+  <div class="rec-box">
+    <h3>Recortar foto</h3>
+    <p class="r-nota">Mové y achicá el recuadro para dejar solo lo que te interesa.</p>
+    <div class="rec-area"><img id="rec-img" alt="Foto a recortar"></div>
+    <div class="f-acts">
+      <button type="button" class="chip" id="rec-girar">↻ Girar</button>
+      <span class="sep"></span>
+      <button type="button" class="btn ghost" id="rec-toda">Usar toda la foto</button>
+      <button type="button" class="btn" id="rec-ok">Recortar</button>
+    </div>
+  </div>
+</dialog>
+
 <datalist id="dl-areas"></datalist>
 <datalist id="dl-operadores"></datalist>
 <datalist id="dl-lotes"></datalist>
 <div class="toast" id="toast" role="status" hidden></div>
 
-<script src="config.js?v=20261211h"></script>
-<script src="app.js?v=20261211h"></script>
+<script src="lib/cropper.min.js?v=1.6.2"></script>
+<script src="config.js?v=20261211i"></script>
+<script src="app.js?v=20261211i"></script>
 </body>
 </html>
