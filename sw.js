@@ -1,5 +1,5 @@
 // Guarda la app en el celular para que abra aunque no haya señal en el campo.
-const VERSION = 'tractores-v-resumen-2';
+const VERSION = 'tractores-20261211b';
 const ARCHIVOS = [
   './', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'
@@ -29,7 +29,7 @@ self.addEventListener('fetch', e => {
         const copia = r.clone();
         caches.open(VERSION).then(c => c.put(req, copia));
         return r;
-      }).catch(() => caches.match(req).then(r => r || caches.match('index.html')))
+      }).catch(() => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('index.html')))
     );
     return;
   }

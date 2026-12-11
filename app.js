@@ -700,7 +700,13 @@ $('#btn-instalar').onclick = async () => {
   if (promptInstalar) { promptInstalar.prompt(); await promptInstalar.userChoice; promptInstalar = null; $('#btn-instalar').hidden = true; }
   else toast('En Safari: tocá Compartir y después «Agregar a pantalla de inicio».');
 };
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  // Si se instala una versión nueva mientras la app está abierta, recarga una vez para mostrarla.
+  const habia = !!navigator.serviceWorker.controller;
+  let recargo = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (habia && !recargo) { recargo = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+}
 
 // ---------- arranque ----------
 async function iniciar() {
