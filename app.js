@@ -297,7 +297,8 @@ const abiertos = new Set();
 let detalle = null;
 
 function tablaResumen(lista) {
-  const filas = lista.map(({ t, e }) => {
+  // Los más atrasados arriba: primero el más vencido, después los que menos les falta.
+  const filas = lista.slice().sort((x, y) => x.e.faltan - y.e.faltan || x.t.nombre.localeCompare(y.t.nombre)).map(({ t, e }) => {
     const prox = e.ultS + e.int;
     const falta = e.faltan < 0 ? `Vencido ${num(-e.faltan)} h` : `${num(e.faltan)} h`;
     return `<tr class="${e.estado}" data-act="abrir" data-id="${esc(t.id)}" tabindex="0">
