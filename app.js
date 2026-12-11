@@ -25,8 +25,23 @@ const visibles = () => tractores.filter(t => centroSel === 'Todos' || centroDe(t
 // Tractores para importar de una vez (los carga Lucas tocando «Importar»; no se duplican).
 const IMPORTAR = [
   { id: 'imp-lc-pala', nombre: 'John Deere LC pala', modelo: 'John Deere', centro: 'Las Coloraditas', horoInicial: 4899, intervalo: 350, ultimoService: 4486 },
-  { id: 'imp-lc-mixer', nombre: 'John Deere LC mixer', modelo: 'John Deere', centro: 'Las Coloraditas', horoInicial: 6876, intervalo: 350, ultimoService: 6544 }
+  { id: 'imp-lc-mixer', nombre: 'John Deere LC mixer', modelo: 'John Deere', centro: 'Las Coloraditas', horoInicial: 6876, intervalo: 350, ultimoService: 6544 },
+  // La Suerte (datos pasados por Lucas desde la app anterior)
+  { id: 'imp-ls-jd5403', nombre: 'Jhon deere 5403', modelo: 'John Deere 5403', centro: 'La Suerte', area: 'Guachera', horoInicial: 10804, intervalo: 300, ultimoService: 10366 },
+  { id: 'imp-ls-pala-boctat', nombre: 'Pala boctat', modelo: 'Pala', centro: 'La Suerte', area: 'Guachera', horoInicial: 304, intervalo: 350, ultimoService: 173 },
+  { id: 'imp-ls-jd6110', nombre: 'john deere 6110', modelo: 'John Deere 6110', centro: 'La Suerte', area: 'Preparto', horoInicial: 11212, intervalo: 300, ultimoService: 10912 },
+  { id: 'imp-ls-jd6125-mixer', nombre: 'John deere 6125 mixer T1', modelo: 'John Deere 6125', centro: 'La Suerte', area: 'Preparto', horoInicial: 11162, intervalo: 350, ultimoService: 10880 },
+  { id: 'imp-ls-case-ls130', nombre: 'casse LS 130', modelo: 'Case', centro: 'La Suerte', area: 'Tambo 2y3', horoInicial: 15868, intervalo: 300, ultimoService: 15598 },
+  { id: 'imp-ls-jd6105e-t3', nombre: 'john deere 6105E galpon T3', modelo: 'John Deere 6105E', centro: 'La Suerte', area: 'Tambo 2y3', horoInicial: 1368, intervalo: 350, ultimoService: 1284 },
+  { id: 'imp-ls-pala-t2y3', nombre: 'Pala t2y3', modelo: 'Pala', centro: 'La Suerte', area: 'Tambo 2y3', horoInicial: 2290, intervalo: 350, ultimoService: 1790 },
+  { id: 'imp-ls-jd6105-casco', nombre: 'John deere 6105 Casco', modelo: 'John Deere 6105', centro: 'La Suerte', area: 'Casco', horoInicial: 679, intervalo: 300, ultimoService: 440 },
+  // La Matilde
+  { id: 'imp-lm-case-lm130', nombre: 'casse LM 130', modelo: 'Case', centro: 'La Matilde', horoInicial: 11859, intervalo: 300, ultimoService: 11500 },
+  { id: 'imp-lm-jd6125', nombre: 'Jhon dheere 6125', modelo: 'John Deere 6125', centro: 'La Matilde', horoInicial: 12030, intervalo: 300, ultimoService: 11699 },
+  // Cuentahoras roto: arranca en 0 el día que se importa y la app estima las horas por día.
+  { id: 'imp-lm-pala-michigan', nombre: 'PALA MICHIGAN LM', modelo: 'Michigan · cuentahoras roto', centro: 'La Matilde', horoInicial: 0, intervalo: 300, ultimoService: 0 }
 ];
+const lugarDe = t => centroDe(t) + (t.area ? ' · ' + t.area : '');
 const PROM_DEFECTO = 6; // horas por día cuando no hay datos del tractor
 const diasEntre = (a, b) => Math.round((parseF(b) - parseF(a)) / 864e5);
 const fmtCorta = s => parseF(s).toLocaleDateString('es-AR', { day: 'numeric', month: 'short' });
@@ -231,7 +246,7 @@ function dibujarHorometros() {
   abiertos.add(det.id);
   let cAnt = centroDe(det);
   el.innerHTML = `<button class="volver" data-act="volver">← Todos los tractores</button>
-  <p class="det-centro">${esc(centroDe(det))}</p>
+  <p class="det-centro">${esc(lugarDe(det))}</p>
   <div class="hlista det">` + lista.map(({ t, e }) => {
     const srv = e.estado === 'vencido' ? `Service vencido hace ${num(-e.faltan)} h` : `Faltan ${num(e.faltan)} h para el service`;
     const cuando = e.estado === 'vencido' ? '' : e.parada ? ' · parado, no suma horas' : e.fService ? ` · aprox. ${e.diasService <= 0 ? 'hoy' : e.diasService === 1 ? 'mañana' : 'el ' + fmtCorta(e.fService)}` : '';
@@ -265,8 +280,8 @@ function tablaResumen(lista) {
     const prox = e.ultS + e.int;
     const falta = e.faltan < 0 ? `Vencido ${num(-e.faltan)} h` : `${num(e.faltan)} h`;
     return `<tr class="${e.estado}" data-act="abrir" data-id="${esc(t.id)}" tabindex="0">
-      <td><b>${esc(t.nombre)}</b>${e.parada ? ' <span class="r-stop">⛔ Parado</span>' : ''}<span class="r-cm">${esc(centroDe(t))}</span></td>
-      <td class="r-c">${esc(centroDe(t))}</td>
+      <td><b>${esc(t.nombre)}</b>${e.parada ? ' <span class="r-stop">⛔ Parado</span>' : ''}<span class="r-cm">${esc(lugarDe(t))}</span></td>
+      <td class="r-c">${esc(lugarDe(t))}</td>
       <td class="n">${num(e.estimado)}</td>
       <td class="n">${num(prox)}</td>
       <td class="n r-f">${falta}</td></tr>`;
