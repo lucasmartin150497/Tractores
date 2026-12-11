@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=20261211d">
+<link rel="stylesheet" href="styles.css?v=20261211e">
 </head>
 <body>
 <header class="top">
@@ -59,7 +59,7 @@
   </div>
 
   <p class="pie" id="pie"></p>
-  <p class="pie" id="version">Versión 20261211d</p>
+  <p class="pie" id="version">Versión 20261211e</p>
 </main>
 
 <button class="fab" id="fab">+ Cargar horas</button>
@@ -115,10 +115,10 @@
     <label>Marca y modelo<input type="text" id="t-modelo" placeholder="Ej.: John Deere 6145J"></label>
     <label>Centro<select id="t-centro"></select></label>
     <div class="dos">
-      <label>Horómetro actual<input type="number" id="t-horo" inputmode="decimal" step="0.1" min="0" required></label>
+      <label>Horómetro actual<input type="text" id="t-horo" inputmode="decimal" autocomplete="off" required></label>
       <label>Service cada (h)<input type="number" id="t-intervalo" inputmode="numeric" step="1" min="10" value="250" required></label>
     </div>
-    <label>Horómetro del último service<input type="number" id="t-ultimo" inputmode="decimal" step="0.1" min="0" placeholder="Si no sabés, dejalo vacío"></label>
+    <label>Horómetro del último service<input type="text" id="t-ultimo" inputmode="decimal" autocomplete="off" placeholder="Si no sabés, dejalo vacío"></label>
     <p class="err" id="t-err"></p>
     <div class="f-acts">
       <button type="button" class="btn peligro" id="t-borrar" hidden>Borrar tractor</button>
@@ -166,7 +166,7 @@
 <datalist id="dl-lotes"></datalist>
 <div class="toast" id="toast" role="status" hidden></div>
 
-<script src="config.js?v=20261211d"></script>
-<script src="app.js?v=20261211d"></script>
+<script src="config.js?v=20261211e"></script>
+<script src="app.js?v=20261211e"></script>
 </body>
 </html>

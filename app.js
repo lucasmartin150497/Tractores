@@ -515,7 +515,8 @@ function abrirTractor(t) {
   $('#t-nombre').value = t?.nombre || '';
   $('#t-modelo').value = t?.modelo || '';
   $('#t-centro').innerHTML = CENTROS.map(c => `<option ${c === (t?.centro || (centroSel !== 'Todos' && CENTROS.includes(centroSel) ? centroSel : CENTROS[0])) ? 'selected' : ''}>${esc(c)}</option>`).join('');
-  $('#t-horo').value = t ? calc(t).actual : '';
+  $('#t-horo').value = t ? Math.round(estimar(t).estimado * 10) / 10 : '';
+  $('#t-horo').dataset.antes = $('#t-horo').value;
   $('#t-intervalo').value = t?.intervalo || 250;
   $('#t-ultimo').value = t ? calc(t).ultS : '';
   $('#t-err').textContent = '';
@@ -536,17 +537,19 @@ $('#t-borrar').onclick = () => {
 };
 $('#f-tractor').onsubmit = e => {
   e.preventDefault();
-  const nombre = $('#t-nombre').value.trim(), horo = parseFloat($('#t-horo').value), int = parseFloat($('#t-intervalo').value);
-  let ult = parseFloat($('#t-ultimo').value);
+  const nombre = $('#t-nombre').value.trim(), horo = numero($('#t-horo').value), int = numero($('#t-intervalo').value);
+  let ult = numero($('#t-ultimo').value);
   if (!nombre) { $('#t-err').textContent = 'Poné un nombre.'; return; }
   if (isNaN(horo)) { $('#t-err').textContent = 'Poné el horómetro actual.'; return; }
   if (isNaN(int) || int < 10) { $('#t-err').textContent = 'El intervalo de service tiene que ser de al menos 10 horas.'; return; }
   if (isNaN(ult)) ult = tEdit ? calc(tEdit).ultS : horo;
   if (ult > horo) { $('#t-err').textContent = 'El último service no puede ser mayor que el horómetro actual.'; return; }
-  const t = { ...(tEdit || {}), id: tEdit?.id || nuevoId(), nombre, modelo: $('#t-modelo').value.trim(), centro: $('#t-centro').value, horoInicial: horo, intervalo: int, ultimoService: ult };
+  // Al editar, el horómetro de alta queda como estaba; si cambió el número, se guarda como lectura de hoy.
+  const t = { ...(tEdit || {}), id: tEdit?.id || nuevoId(), nombre, modelo: $('#t-modelo').value.trim(), centro: $('#t-centro').value, horoInicial: tEdit ? tEdit.horoInicial : horo, intervalo: int, ultimoService: ult };
   delete t.ejemplo;
   if (!tEdit) t.creado = Date.now();
   store.poner('tractores', t);
+  if (tEdit && numero($('#t-horo').dataset.antes) !== horo) store.poner('lecturas', { id: nuevoId(), tractorId: t.id, fecha: hoy(), horas: horo, ts: Date.now() });
   $('#dlg-tractor').close();
   toast(tEdit ? 'Tractor actualizado' : 'Tractor agregado');
 };
@@ -683,12 +686,7 @@ $('#f-lectura').onsubmit = e => {
   const h = numero($('#l-horas').value), f = $('#l-fecha').value || hoy();
   if (isNaN(h) || h < 0) { $('#l-err').textContent = 'Poné las horas que marca el horómetro (solo números).'; return; }
   if (f > hoy()) { $('#l-err').textContent = 'La fecha no puede ser futura.'; return; }
-  const previo = puntos(t).filter(p => p.fecha <= f).pop();
-  if (previo && h < previo.horas && $('#l-err').dataset.ok !== String(h)) {
-    $('#l-err').textContent = `Es menos que ${num(previo.horas)} h (${fmtCorta(previo.fecha)}). Si está bien, tocá Guardar de nuevo.`;
-    $('#l-err').dataset.ok = String(h); return;
-  }
-  $('#l-err').dataset.ok = '';
+  // Se guarda lo que puso, con un solo toque (aunque sea menor que el dato anterior).
   store.poner('lecturas', { id: nuevoId(), tractorId: t.id, fecha: f, horas: h, ts: Date.now() });
   $('#dlg-lectura').close();
   toast(`Horómetro de ${t.nombre}: ${num(h)} h`);
