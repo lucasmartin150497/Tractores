@@ -156,6 +156,7 @@ async function storeFirebase(cfg) {
 
 // ---------- quién puede editar ----------
 function actualizarModo() {
+  if (pendienteService && puedeEditar) { pendienteService = false; setTimeout(() => abrirService(), 300); }
   const nube = store?.modo === 'nube';
   document.body.classList.toggle('solo-ver', !puedeEditar);
   const b = $('#btn-entrar');
@@ -559,7 +560,7 @@ function dibujarServices() {
   const ids = new Set(visibles().map(t => t.id));
   const l = registros.filter(r => r.tipo === 'service' && (ids.has(r.tractorId) || (centroSel === 'Todos' && String(r.tractorId).startsWith('sin:'))))
     .sort((a, b) => (b.fecha > a.fecha ? 1 : b.fecha < a.fecha ? -1 : (b.ts || 0) - (a.ts || 0)));
-  el.innerHTML = `<div class="sv-head"><h2>Historial de service</h2><button class="btn ed" data-sv="nuevo">🔧 Registrar service</button></div>` +
+  el.innerHTML = `<div class="sv-head"><h2>Historial de service</h2><button class="btn sv-nuevo" data-sv="nuevo">🔧 Registrar service</button></div>` +
     (l.length ? `<div class="sv-lista">` + l.map(r => {
       const t = tractores.find(x => x.id === r.tractorId);
       const mini = typeof r.mini === 'string' && r.mini.startsWith('data:image/') ? r.mini : (r.fotoUrl || '');
@@ -569,7 +570,7 @@ function dibujarServices() {
         <span>${esc(fmtDia(r.fecha))} · a las ${num(r.fin)} h</span>${r.nota ? `<em>${esc(r.nota)}</em>` : ''}</span></button>`;
     }).join('') + `</div>` : `<p class="sin">Todavía no hay services registrados${centroSel !== 'Todos' ? ' en ' + esc(centroSel) : ''}.</p>`);
 }
-let svAbierto = null;
+let svAbierto = null, pendienteService = false;
 async function abrirFoto(r) {
   svAbierto = r;
   const t = tractores.find(x => x.id === r.tractorId);
@@ -598,7 +599,11 @@ $('#foto-borrar').onclick = () => {
 };
 $('#vista-service').addEventListener('click', e => {
   const b = e.target.closest('[data-sv]'); if (!b) return;
-  if (b.dataset.sv === 'nuevo') { if (puedeEditar) abrirService(); return; }
+  if (b.dataset.sv === 'nuevo') {
+    if (puedeEditar) { abrirService(); return; }
+    if (store?.entrar) { pendienteService = true; toast('Entrá con tu cuenta de Google para cargar el service.'); store.entrar(); }
+    return;
+  }
   const r = registros.find(x => x.id === b.dataset.id); if (r) abrirFoto(r);
 });
 

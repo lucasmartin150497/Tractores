@@ -192,3 +192,4 @@ body[data-vista=service] #fab{display:none}
 .foto-box{padding:20px;display:flex;flex-direction:column;gap:10px}
 .foto-txt{margin:0;color:var(--mute);white-space:pre-line}
 #foto-img{max-width:100%;max-height:70vh;border-radius:10px;object-fit:contain}
+.sv-nuevo{min-height:52px;font-size:18px;padding:0 20px}
