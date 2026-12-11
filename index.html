@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=20261211b">
+<link rel="stylesheet" href="styles.css?v=20261211d">
 </head>
 <body>
 <header class="top">
@@ -59,7 +59,7 @@
   </div>
 
   <p class="pie" id="pie"></p>
-  <p class="pie" id="version">Versión 20261211b</p>
+  <p class="pie" id="version">Versión 20261211d</p>
 </main>
 
 <button class="fab" id="fab">+ Cargar horas</button>
@@ -151,7 +151,7 @@
     <label>Tractor<select id="l-tractor" required></select></label>
     <div class="dos">
       <label>Fecha<input type="date" id="l-fecha" required></label>
-      <label>Horómetro<input type="number" id="l-horas" inputmode="decimal" step="0.1" min="0" required></label>
+      <label>Horómetro<input type="text" id="l-horas" inputmode="decimal" autocomplete="off" placeholder="Ej.: 11.200" required></label>
     </div>
     <p class="calc" id="l-info"></p>
     <p class="err" id="l-err"></p>
@@ -166,7 +166,7 @@
 <datalist id="dl-lotes"></datalist>
 <div class="toast" id="toast" role="status" hidden></div>
 
-<script src="config.js?v=20261211b"></script>
-<script src="app.js?v=20261211b"></script>
+<script src="config.js?v=20261211d"></script>
+<script src="app.js?v=20261211d"></script>
 </body>
 </html>

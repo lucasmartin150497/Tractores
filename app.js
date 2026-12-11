@@ -45,6 +45,14 @@ const lugarDe = t => centroDe(t) + (t.area ? ' · ' + t.area : '');
 const PROM_DEFECTO = 6; // horas por día cuando no hay datos del tractor
 const diasEntre = (a, b) => Math.round((parseF(b) - parseF(a)) / 864e5);
 const fmtCorta = s => parseF(s).toLocaleDateString('es-AR', { day: 'numeric', month: 'short' });
+// Lee números escritos a la argentina: «11.200», «11200», «11200,5» o «11200.5».
+const numero = v => {
+  let s = String(v ?? '').trim().replace(/\s/g, '');
+  if (!s) return NaN;
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  return Number(s);
+};
 const TAREAS = ['Siembra', 'Pulverización', 'Fertilización', 'Cosecha', 'Rastra / labranza', 'Rolo', 'Desmalezado', 'Transporte / acoplado', 'Mixer / hacienda', 'Mantenimiento', 'Otra'];
 
 let tractores = [], registros = [], lecturas = [], paradas = [], vista = leer('ht-vista', 'horo'), filtro = null, store = null, puedeEditar = true;
@@ -196,9 +204,16 @@ function diasActivos(t, a, b) {
 
 function estimar(t) {
   const ps = puntos(t);
-  // por día, nos quedamos con el valor más alto
+  // Un dato por día. Una lectura real del horómetro manda sobre el resto de ese día (aunque sea menor);
+  // entre varias lecturas del mismo día, la última que se cargó. Sin lecturas, el valor más alto.
+  const pesa = x => (x.origen === 'lectura' ? 1 : 0);
   const porDia = [];
-  for (const p of ps) { const u = porDia[porDia.length - 1]; if (u && u.fecha === p.fecha) { if (p.horas > u.horas) porDia[porDia.length - 1] = p; } else porDia.push(p); }
+  for (const p of ps) {
+    const u = porDia[porDia.length - 1];
+    if (!u || u.fecha !== p.fecha) { porDia.push(p); continue; }
+    const gana = pesa(p) !== pesa(u) ? pesa(p) > pesa(u) : p.origen === 'lectura' ? (p.ts || 0) >= (u.ts || 0) : p.horas > u.horas;
+    if (gana) porDia[porDia.length - 1] = p;
+  }
   const ult = porDia[porDia.length - 1];
   const ant = porDia.length > 1 ? porDia[porDia.length - 2] : null;
   let prom = PROM_DEFECTO, conDatos = false;
@@ -652,9 +667,10 @@ function abrirLectura(tractorId) {
 }
 function infoLectura() {
   const t = tractores.find(x => x.id === $('#l-tractor').value); if (!t) return;
-  const e = estimar(t), h = parseFloat($('#l-horas').value), f = $('#l-fecha').value || hoy();
+  const e = estimar(t), h = numero($('#l-horas').value), f = $('#l-fecha').value || hoy();
   let txt = `Última: ${num(e.ult.horas)} h el ${fmtCorta(e.ult.fecha)}`;
   const d = diasEntre(e.ult.fecha, f);
+  if (!isNaN(h)) txt = `Vas a guardar ${num(h)} h · ` + txt;
   if (!isNaN(h) && d > 0 && h >= e.ult.horas) txt += ` · nuevo promedio: ${num((h - e.ult.horas) / d)} h/día`;
   $('#l-info').textContent = txt;
 }
@@ -664,8 +680,8 @@ $('#l-fecha').onchange = infoLectura;
 $('#f-lectura').onsubmit = e => {
   e.preventDefault();
   const t = tractores.find(x => x.id === $('#l-tractor').value);
-  const h = parseFloat($('#l-horas').value), f = $('#l-fecha').value || hoy();
-  if (isNaN(h)) { $('#l-err').textContent = 'Poné las horas que marca el horómetro.'; return; }
+  const h = numero($('#l-horas').value), f = $('#l-fecha').value || hoy();
+  if (isNaN(h) || h < 0) { $('#l-err').textContent = 'Poné las horas que marca el horómetro (solo números).'; return; }
   if (f > hoy()) { $('#l-err').textContent = 'La fecha no puede ser futura.'; return; }
   const previo = puntos(t).filter(p => p.fecha <= f).pop();
   if (previo && h < previo.horas && $('#l-err').dataset.ok !== String(h)) {
