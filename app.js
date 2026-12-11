@@ -92,12 +92,14 @@ function storeLocal() {
   return {
     modo: 'local',
     escuchar(f) { aviso = f; f(data); },
+    async leer(col, id) { return (data[col] || []).find(x => x.id === id) || null; },
     async poner(col, obj) {
+      data[col] = data[col] || [];
       const i = data[col].findIndex(x => x.id === obj.id);
       if (i >= 0) data[col][i] = obj; else data[col].push(obj);
       save();
     },
-    async borrar(col, id) { data[col] = data[col].filter(x => x.id !== id); save(); },
+    async borrar(col, id) { data[col] = (data[col] || []).filter(x => x.id !== id); save(); },
     async borrarEjemplos() {
       data.tractores = data.tractores.filter(x => !x.ejemplo);
       data.registros = data.registros.filter(x => !x.ejemplo);
@@ -147,7 +149,8 @@ async function storeFirebase(cfg) {
     // Sin "await" para no trabar la app cuando no hay señal: Firebase la sube después.
     poner(col, obj) { const { id, ...resto } = obj; fs.collection(col).doc(id).set(resto).catch(e => toast(e.code === 'permission-denied' ? 'Esta cuenta no tiene permiso para cargar datos.' : 'No se guardó: ' + e.message)); return Promise.resolve(); },
     borrar(col, id) { fs.collection(col).doc(id).delete().catch(e => toast(e.code === 'permission-denied' ? 'Esta cuenta no tiene permiso para borrar.' : 'No se borró: ' + e.message)); return Promise.resolve(); },
-    async borrarEjemplos() {}
+    async borrarEjemplos() {},
+    async leer(col, id) { const d = await fs.collection(col).doc(id).get(); return d.exists ? { ...d.data(), id: d.id } : null; }
   };
 }
 
@@ -272,7 +275,7 @@ function dibujarHorometros() {
     const p = e.parada;
     const banda = p ? `<div class="stop-banda"><b>⛔ PARADO</b> desde ${esc(fmtDia(p.desde).toLowerCase())} (${diasEntre(p.desde, hoy()) + 1} día${diasEntre(p.desde, hoy()) ? 's' : ''}) · ${esc(p.motivo)}${p.nota ? ' — ' + esc(p.nota) : ''}</div>` : '';
     return cab + `<article class="hc tr ${e.estado} ${p ? 'parado' : ''}" data-id="${esc(t.id)}">${banda}
-      <div class="hc-top"><div><div class="tr-name">${esc(t.nombre)}</div><div class="tr-mod">${esc(t.modelo || '')}</div></div>
+      <div class="hc-top"><div><div class="tr-name">${esc(t.nombre)}</div><div class="tr-mod">${esc(t.modelo || '')}</div>${t.info ? `<div class="tr-info">${esc(t.info)}</div>` : ''}</div>
         <div class="hc-prom ${e.conDatos ? '' : 'sd'}">${num(e.prom)} h/día<small>${e.conDatos ? 'promedio real' : 'sin datos'}</small></div></div>
       <div class="horo" aria-label="Horómetro estimado ${num(e.estimado)} horas">${horometro(e.estimado)}</div>
       <div class="hc-ult">${e.diasCal > 0 ? `Estimado hoy · última lectura <b>${num(e.ult.horas)} h</b> el ${esc(fmtCorta(e.ult.fecha))} (+${num(e.prom * e.dias)} h en ${e.dias} día${e.dias === 1 ? '' : 's'} de trabajo${e.diasCal > e.dias ? `, ${e.diasCal - e.dias} parado` : ''})` : `Lectura de hoy`}</div>
@@ -282,6 +285,8 @@ function dibujarHorometros() {
         <button class="btn" data-act="lectura">Actualizar horómetro</button>
         <button class="${p ? 'btn marcha' : 'btn stop'}" data-act="${p ? 'marcha' : 'stop'}">${p ? '▶ En marcha' : '⛔ STOP'}</button>
         <button class="chip" data-act="ver">${abierto ? 'Ocultar' : 'Historial'}</button>
+        <button class="btn ghost ed" data-act="service-t">🔧 Registrar service</button>
+        <button class="btn ghost ed" data-act="editar-t">✏️ Editar datos</button>
       </div>
       ${abierto ? `<ul class="hist">${histPar}${hist}</ul>` : ''}
     </article>`;
@@ -317,6 +322,7 @@ function dibujarCentros() {
 function mostrarVista() {
   $('#vista-horo').hidden = vista !== 'horo';
   $('#vista-uso').hidden = vista !== 'uso';
+  $('#vista-service').hidden = vista !== 'service';
   for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.tab === vista);
   document.body.dataset.vista = vista;
 }
@@ -396,7 +402,7 @@ function dibujarResumen() {
 }
 
 function dibujar() {
-  dibujarCentros(); dibujarResumen(); dibujarFlota(); dibujarLista(); dibujarHorometros(); mostrarVista();
+  dibujarCentros(); dibujarResumen(); dibujarFlota(); dibujarLista(); dibujarHorometros(); dibujarServices(); mostrarVista();
   const ops = [...new Set(registros.map(r => r.operador).filter(Boolean))];
   const lotes = [...new Set(registros.map(r => r.lote).filter(Boolean))];
   $('#dl-operadores').innerHTML = ops.map(o => `<option value="${esc(o)}">`).join('');
@@ -490,23 +496,111 @@ $('#f-uso').onsubmit = e => {
   editando = null;
 };
 
+const horoHoy = id => { const t = tractores.find(x => x.id === id); return t ? Math.round(estimar(t).estimado * 10) / 10 : ''; };
 function abrirService(tractorId) {
-  $('#s-tractor').innerHTML = opcionesTractor(tractorId);
+  if (!tractores.length) { abrirTractor(); return; }
+  $('#s-tractor').innerHTML = opcionesTractor(tractorId || tractores[0].id);
   $('#s-fecha').value = hoy();
-  $('#s-horo').value = calc(tractores.find(t => t.id === $('#s-tractor').value)).actual;
+  $('#s-horo').value = horoHoy($('#s-tractor').value);
   $('#s-nota').value = ''; $('#s-err').textContent = '';
+  $('#s-foto').value = ''; $('#s-prev').hidden = true; $('#s-prev').removeAttribute('src');
   $('#dlg-service').showModal();
 }
-$('#s-tractor').onchange = () => { $('#s-horo').value = calc(tractores.find(t => t.id === $('#s-tractor').value)).actual; };
-$('#f-service').onsubmit = e => {
+$('#s-tractor').onchange = () => { $('#s-horo').value = horoHoy($('#s-tractor').value); };
+// Achica la foto para guardarla en la base (un documento admite hasta 1 MB).
+function achicarFoto(file, lado, calidad) {
+  return new Promise((ok, mal) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, lado / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      ok(c.toDataURL('image/jpeg', calidad));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); mal(new Error('No se pudo leer la foto.')); };
+    img.src = url;
+  });
+}
+$('#s-foto').onchange = async () => {
+  const f = $('#s-foto').files[0]; if (!f) { $('#s-prev').hidden = true; return; }
+  try { $('#s-prev').src = await achicarFoto(f, 480, 0.7); $('#s-prev').hidden = false; }
+  catch (e) { $('#s-err').textContent = e.message; }
+};
+$('#f-service').onsubmit = async e => {
   e.preventDefault();
-  const h = parseFloat($('#s-horo').value);
+  const h = numero($('#s-horo').value);
   if (isNaN(h)) { $('#s-err').textContent = 'Poné el horómetro del service.'; return; }
+  const btn = $('#f-service button[type=submit]');
   const r = { id: nuevoId(), tipo: 'service', tractorId: $('#s-tractor').value, fecha: $('#s-fecha').value || hoy(), inicio: h, fin: h, operador: '', tarea: 'Service', lote: '', nota: $('#s-nota').value.trim(), ts: Date.now() };
+  const f = $('#s-foto').files[0];
+  if (f) {
+    btn.disabled = true; btn.textContent = 'Preparando foto…';
+    try {
+      let full = '';
+      for (const [lado, q] of [[1600, 0.72], [1280, 0.65], [1000, 0.6], [800, 0.55]]) { full = await achicarFoto(f, lado, q); if (full.length < 700000) break; }
+      r.fotoId = nuevoId();
+      r.mini = await achicarFoto(f, 240, 0.6);
+      await store.poner('fotos', { id: r.fotoId, tractorId: r.tractorId, servicio: r.id, data: full, ts: r.ts });
+    } catch (err) {
+      $('#s-err').textContent = 'No se pudo guardar la foto: ' + (err.message || err); btn.disabled = false; btn.textContent = 'Guardar service'; return;
+    }
+    btn.disabled = false; btn.textContent = 'Guardar service';
+  }
   store.poner('registros', r);
   $('#dlg-service').close();
   toast('Service registrado en ' + nombreT(r.tractorId));
 };
+
+// ---------- historial de service ----------
+function dibujarServices() {
+  const el = $('#vista-service'); if (!el) return;
+  const ids = new Set(visibles().map(t => t.id));
+  const l = registros.filter(r => r.tipo === 'service' && ids.has(r.tractorId))
+    .sort((a, b) => (b.fecha > a.fecha ? 1 : b.fecha < a.fecha ? -1 : (b.ts || 0) - (a.ts || 0)));
+  el.innerHTML = `<div class="sv-head"><h2>Historial de service</h2><button class="btn ed" data-sv="nuevo">🔧 Registrar service</button></div>` +
+    (l.length ? `<div class="sv-lista">` + l.map(r => {
+      const t = tractores.find(x => x.id === r.tractorId);
+      const mini = typeof r.mini === 'string' && r.mini.startsWith('data:image/') ? r.mini : '';
+      return `<button class="sv" data-sv="ver" data-id="${esc(r.id)}">
+        ${mini ? `<img src="${esc(mini)}" alt="">` : `<span class="sv-sin">Sin foto</span>`}
+        <span class="sv-txt"><b>${esc(t?.nombre || 'Tractor borrado')}</b><small>${esc(t ? lugarDe(t) : '')}</small>
+        <span>${esc(fmtDia(r.fecha))} · a las ${num(r.fin)} h</span>${r.nota ? `<em>${esc(r.nota)}</em>` : ''}</span></button>`;
+    }).join('') + `</div>` : `<p class="sin">Todavía no hay services registrados${centroSel !== 'Todos' ? ' en ' + esc(centroSel) : ''}.</p>`);
+}
+let svAbierto = null;
+async function abrirFoto(r) {
+  svAbierto = r;
+  const t = tractores.find(x => x.id === r.tractorId);
+  $('#foto-tit').textContent = 'Service — ' + (t?.nombre || 'Tractor borrado');
+  $('#foto-txt').textContent = `${fmtDia(r.fecha)} · a las ${num(r.fin)} h${r.nota ? ' · ' + r.nota : ''}`;
+  const img = $('#foto-img');
+  const mini = typeof r.mini === 'string' && r.mini.startsWith('data:image/') ? r.mini : '';
+  img.hidden = !mini; if (mini) img.src = mini; else img.removeAttribute('src');
+  $('#foto-sin').hidden = !!r.fotoId;
+  const b = $('#foto-borrar'); b.hidden = !puedeEditar; b.classList.remove('seguro'); b.textContent = 'Borrar service';
+  $('#dlg-foto').showModal();
+  if (r.fotoId) {
+    try {
+      const f = await store.leer('fotos', r.fotoId);
+      if (svAbierto === r && f && typeof f.data === 'string' && f.data.startsWith('data:image/')) { img.src = f.data; img.hidden = false; }
+    } catch {}
+  }
+}
+$('#foto-borrar').onclick = () => {
+  const b = $('#foto-borrar'), r = svAbierto; if (!r) return;
+  if (!b.classList.contains('seguro')) { b.classList.add('seguro'); b.textContent = 'Sí, borrar'; return; }
+  store.borrar('registros', r.id);
+  if (r.fotoId) store.borrar('fotos', r.fotoId);
+  $('#dlg-foto').close();
+  toast('Service borrado');
+};
+$('#vista-service').addEventListener('click', e => {
+  const b = e.target.closest('[data-sv]'); if (!b) return;
+  if (b.dataset.sv === 'nuevo') { if (puedeEditar) abrirService(); return; }
+  const r = registros.find(x => x.id === b.dataset.id); if (r) abrirFoto(r);
+});
 
 let tEdit = null;
 function abrirTractor(t) {
@@ -515,6 +609,9 @@ function abrirTractor(t) {
   $('#t-nombre').value = t?.nombre || '';
   $('#t-modelo').value = t?.modelo || '';
   $('#t-centro').innerHTML = CENTROS.map(c => `<option ${c === (t?.centro || (centroSel !== 'Todos' && CENTROS.includes(centroSel) ? centroSel : CENTROS[0])) ? 'selected' : ''}>${esc(c)}</option>`).join('');
+  $('#t-area').value = t?.area || '';
+  $('#t-info').value = t?.info || '';
+  $('#dl-areas').innerHTML = [...new Set(tractores.map(x => x.area).filter(Boolean))].map(a => `<option value="${esc(a)}">`).join('');
   $('#t-horo').value = t ? Math.round(estimar(t).estimado * 10) / 10 : '';
   $('#t-horo').dataset.antes = $('#t-horo').value;
   $('#t-intervalo').value = t?.intervalo || 250;
@@ -545,7 +642,7 @@ $('#f-tractor').onsubmit = e => {
   if (isNaN(ult)) ult = tEdit ? calc(tEdit).ultS : horo;
   if (ult > horo) { $('#t-err').textContent = 'El último service no puede ser mayor que el horómetro actual.'; return; }
   // Al editar, el horómetro de alta queda como estaba; si cambió el número, se guarda como lectura de hoy.
-  const t = { ...(tEdit || {}), id: tEdit?.id || nuevoId(), nombre, modelo: $('#t-modelo').value.trim(), centro: $('#t-centro').value, horoInicial: tEdit ? tEdit.horoInicial : horo, intervalo: int, ultimoService: ult };
+  const t = { ...(tEdit || {}), id: tEdit?.id || nuevoId(), nombre, modelo: $('#t-modelo').value.trim(), centro: $('#t-centro').value, area: $('#t-area').value.trim(), info: $('#t-info').value.trim(), horoInicial: tEdit ? tEdit.horoInicial : horo, intervalo: int, ultimoService: ult };
   delete t.ejemplo;
   if (!tEdit) t.creado = Date.now();
   store.poner('tractores', t);
@@ -577,7 +674,7 @@ $('#lista').addEventListener('click', e => {
   const b = e.target.closest('.reg'); if (!b || !puedeEditar) return;
   const r = registros.find(x => x.id === b.dataset.id); if (!r) return;
   if (r.tipo === 'service') {
-    toast('Service del ' + fmtDia(r.fecha).toLowerCase(), 'Borrar', () => borrarReg(r));
+    abrirFoto(r);
   } else abrirUso(null, r);
 });
 $('#btn-entrar').onclick = () => puedeEditar ? store.salir() : store.entrar();
@@ -604,6 +701,8 @@ $('#vista-horo').addEventListener('click', e => {
   if (b.dataset.act === 'ver') { abiertos.has(id) ? abiertos.delete(id) : abiertos.add(id); dibujarHorometros(); return; }
   if (!puedeEditar) return;
   if (b.dataset.act === 'lectura') abrirLectura(id);
+  if (b.dataset.act === 'service-t') abrirService(id);
+  if (b.dataset.act === 'editar-t') abrirTractor(tractores.find(t => t.id === id));
   if (b.dataset.act === 'stop') abrirStop(id);
   if (b.dataset.act === 'marcha') abrirMarcha(id);
   if (b.dataset.act === 'borrar-parada') {

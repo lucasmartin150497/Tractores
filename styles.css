@@ -170,3 +170,25 @@ body.solo-ver .hc-acts .btn.stop,body.solo-ver .hc-acts .btn.marcha{display:none
 .det-centro{margin:12px 0 0;color:var(--mute);font-weight:600}
 .hlista.det{grid-template-columns:minmax(0,640px)}
 @media(max-width:600px){.resumen .r-c{display:none}.resumen .r-cm{display:block;color:var(--mute);font-size:13px}.resumen th,.resumen td{padding:10px 8px}.resumen th{font-size:13px}.resumen td.n{font-size:18px}}
+/* Ficha del tractor y historial de service */
+textarea{font:inherit;font-size:16px;border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg);color:var(--ink);width:100%;resize:vertical;font-weight:400}
+textarea:focus{outline:3px solid var(--amar);border-color:transparent}
+input[type=file]{min-height:0;padding:10px 12px}
+.tr-info{color:var(--mute);font-size:14px;white-space:pre-line;margin-top:4px}
+.hc-acts .btn.ed{flex:1 1 45%}
+body.solo-ver .ed{display:none}
+body[data-vista=service] #fab{display:none}
+.s-prev{max-width:100%;max-height:220px;border-radius:10px;object-fit:contain;align-self:flex-start}
+.sv-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px}
+.sv-lista{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:10px;margin-top:12px}
+.sv{display:grid;grid-template-columns:84px minmax(0,1fr);gap:12px;align-items:start;text-align:left;background:var(--card);border:1px solid var(--line);border-left:5px solid var(--amar);border-radius:12px;padding:10px;cursor:pointer;color:var(--ink);font:inherit}
+.sv:focus-visible{outline:3px solid var(--amar)}
+.sv img,.sv-sin{width:84px;height:84px;border-radius:8px;object-fit:cover;background:color-mix(in srgb,var(--ink) 8%,var(--card))}
+.sv-sin{display:grid;place-items:center;font-size:13px;color:var(--mute)}
+.sv-txt{display:flex;flex-direction:column;gap:2px}
+.sv-txt b{font:700 20px/1.1 "Barlow Condensed",sans-serif}
+.sv-txt small{color:var(--mute);font-size:13px}
+.sv-txt em{font-style:normal;color:var(--mute);font-size:14px;white-space:pre-line}
+.foto-box{padding:20px;display:flex;flex-direction:column;gap:10px}
+.foto-txt{margin:0;color:var(--mute);white-space:pre-line}
+#foto-img{max-width:100%;max-height:70vh;border-radius:10px;object-fit:contain}
