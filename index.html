@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="lib/cropper.min.css?v=1.6.2">
-<link rel="stylesheet" href="styles.css?v=20261215c">
+<link rel="stylesheet" href="styles.css?v=20261215d">
 </head>
 <body>
 <header class="top">
@@ -62,7 +62,7 @@
   </div>
 
   <p class="pie" id="pie"></p>
-  <p class="pie" id="version">Versión 20261215c</p>
+  <p class="pie" id="version">Versión 20261215d</p>
 </main>
 
 <button class="fab" id="fab">+ Cargar horas</button>
@@ -189,15 +189,32 @@
   </div>
 </dialog>
 
+<!-- Entrar -->
+<dialog id="dlg-entrar">
+  <form method="dialog" id="f-entrar">
+    <h3 id="e-titulo">Entrar</h3>
+    <label id="e-nombre-box" hidden>Tu nombre<input type="text" id="e-nombre" autocomplete="name" maxlength="60" placeholder="Ej.: Juan Pérez"></label>
+    <label>Correo<input type="email" id="e-mail" autocomplete="email" inputmode="email" required></label>
+    <label>Contraseña<input type="password" id="e-clave" autocomplete="current-password" minlength="6" required></label>
+    <p class="err" id="e-err"></p>
+    <div class="f-acts">
+      <button type="button" class="btn ghost" data-cerrar>Cancelar</button>
+      <button type="submit" class="btn" id="e-ok">Entrar</button>
+    </div>
+    <p class="e-links"><button type="button" class="chip" id="e-cambiar">No tengo cuenta: crear una</button> <button type="button" class="chip" id="e-olvide">Me olvidé la contraseña</button></p>
+    <p class="e-links e-google"><button type="button" class="chip" id="e-google">Entrar con Google (Lucas)</button></p>
+  </form>
+</dialog>
+
 <!-- Reglas de privacidad (solo Lucas) -->
 <dialog id="dlg-reglas">
   <div class="foto-box">
-    <h3>Hacer privado el historial</h3>
+    <h3>Permisos en Firebase</h3>
     <ol class="reglas-pasos">
       <li>Tocá <b>Copiar texto</b>.</li>
       <li>Abrí <b>console.firebase.google.com</b> con tu cuenta y entrá al proyecto <b>horas-tractores-la-suerte</b>.</li>
-      <li>Andá a <b>Firestore Database</b> → pestaña <b>Reglas</b>.</li>
-      <li>Borrá todo lo que hay, pegá el texto y tocá <b>Publicar</b>.</li>
+      <li>Andá a <b>Firestore Database</b> → pestaña <b>Reglas</b>. Borrá todo lo que hay, pegá el texto y tocá <b>Publicar</b>.</li>
+      <li>Para que los encargados puedan crear su cuenta: <b>Authentication</b> → <b>Método de acceso</b> → <b>Correo electrónico/contraseña</b> → <b>Habilitar</b> → <b>Guardar</b>.</li>
     </ol>
     <pre id="reglas-txt" class="reglas-txt"></pre>
     <div class="f-acts">
@@ -227,7 +244,7 @@
 <div class="toast" id="toast" role="status" hidden></div>
 
 <script src="lib/cropper.min.js?v=1.6.2"></script>
-<script src="config.js?v=20261215c"></script>
-<script src="app.js?v=20261215c"></script>
+<script src="config.js?v=20261215d"></script>
+<script src="app.js?v=20261215d"></script>
 </body>
 </html>

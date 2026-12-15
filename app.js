@@ -58,6 +58,9 @@ const numero = v => {
 const TAREAS = ['Siembra', 'Pulverización', 'Fertilización', 'Cosecha', 'Rastra / labranza', 'Rolo', 'Desmalezado', 'Transporte / acoplado', 'Mixer / hacienda', 'Mantenimiento', 'Otra'];
 
 let tractores = [], registros = [], lecturas = [], paradas = [], vista = leer('ht-vista', 'horo'), filtro = null, store = null, puedeEditar = true;
+// Quién está usando la app: 'ver' (sin cuenta), 'horas' (cuenta con correo: ve y actualiza horómetros) o 'admin' (Lucas, con Google).
+let rol = 'admin', puedeHoras = true;
+function ponerRol(r) { rol = r; puedeEditar = r === 'admin'; puedeHoras = r !== 'ver'; }
 
 // ---------- datos de ejemplo (solo modo prueba) ----------
 function ejemplo() {
@@ -130,7 +133,11 @@ async function storeFirebase(cfg) {
   const auth = firebase.auth();
   try { await auth.getRedirectResult(); } catch (e) { toast('No se pudo entrar: ' + e.message); }
   // Cualquiera con el link puede ver. Para cargar y editar hay que entrar con la cuenta de Google autorizada.
-  auth.onAuthStateChanged(u => { puedeEditar = !!(u && !u.isAnonymous); actualizarModo(); });
+  auth.onAuthStateChanged(u => {
+    const google = !!u && !u.isAnonymous && u.providerData.some(p => p.providerId === 'google.com');
+    ponerRol(!u || u.isAnonymous ? 'ver' : google ? 'admin' : 'horas');
+    actualizarModo();
+  });
   const estado = { tractores: [], registros: [], lecturas: [], paradas: [], services: [] };
   let aviso = null, privado = null, quiere = false;
   return {
@@ -152,6 +159,10 @@ async function storeFirebase(cfg) {
       }
     },
     salir() { return auth.signOut(); },
+    entrarCorreo(mail, clave) { return auth.signInWithEmailAndPassword(mail, clave); },
+    async crearCuenta(nombre, mail, clave) { const c = await auth.createUserWithEmailAndPassword(mail, clave); await c.user.updateProfile({ displayName: nombre }); },
+    recuperar(mail) { return auth.sendPasswordResetEmail(mail); },
+    usuario() { return auth.currentUser; },
     escuchar(f) {
       aviso = f;
       if (quiere) this.privado(true);
@@ -177,10 +188,11 @@ function actualizarModo() {
   if (pendienteService && puedeEditar) { pendienteService = false; setTimeout(() => abrirService(), 300); }
   const nube = store?.modo === 'nube';
   document.body.classList.toggle('solo-ver', !puedeEditar);
+  document.body.classList.toggle('operador', rol === 'horas');
   store?.privado?.(puedeEditar);
   const b = $('#btn-entrar');
   b.hidden = !nube;
-  b.textContent = puedeEditar ? 'Salir' : 'Entrar';
+  b.textContent = rol !== 'ver' ? 'Salir' : 'Entrar';
   if (store) dibujar();
 }
 
@@ -218,7 +230,7 @@ function puntos(t) {
   const otros = lecturas.some(l => l.tractorId === t.id) || registros.some(r => r.tractorId === t.id);
   // El horómetro con el que se dio de alta cuenta como primera lectura (si no sabemos la fecha y hay otros datos, se omite).
   if (t.creado || !otros) ps.push({ fecha: fechaLocal(new Date(t.creado || Date.now())), horas: +t.horoInicial || 0, origen: 'alta' });
-  for (const l of lecturas.filter(l => l.tractorId === t.id)) ps.push({ fecha: l.fecha, horas: +l.horas, origen: l.deService ? 'service' : 'lectura', id: l.id, ts: l.ts });
+  for (const l of lecturas.filter(l => l.tractorId === t.id)) ps.push({ fecha: l.fecha, horas: +l.horas, origen: l.deService ? 'service' : 'lectura', id: l.id, ts: l.ts, por: l.por });
   for (const r of registros.filter(r => r.tractorId === t.id)) ps.push({ fecha: r.fecha, horas: +r.fin, origen: r.tipo });
   return ps.filter(p => p.fecha && !isNaN(p.horas)).sort((a, b) => (a.fecha > b.fecha ? 1 : a.fecha < b.fecha ? -1 : a.horas - b.horas));
 }
@@ -301,7 +313,7 @@ function dibujarHorometros() {
     const cuando = e.estado === 'vencido' ? '' : e.parada ? ' · parado, no suma horas' : e.fService ? ` · aprox. ${e.diasService <= 0 ? 'hoy' : e.diasService === 1 ? 'mañana' : 'el ' + fmtCorta(e.fService)}` : '';
     const abierto = abiertos.has(t.id);
     const histPar = paradas.filter(x => x.tractorId === t.id).sort((a, b) => (a.desde < b.desde ? 1 : -1)).map(x => `<li class="hp"><span>${esc(fmtCorta(x.desde))}</span><b>STOP</b><em>${esc(x.motivo)}${x.nota ? ' — ' + esc(x.nota) : ''}</em><small>${x.hasta ? 'hasta ' + esc(fmtCorta(x.hasta)) : 'sigue parado'}</small>${puedeEditar ? `<button class="x" data-act="borrar-parada" data-pid="${esc(x.id)}" aria-label="Borrar parada">×</button>` : ''}</li>`).join('');
-    const hist = e.tramos.slice().reverse().map(p => `<li><span>${esc(fmtCorta(p.fecha))}</span><b>${num(p.horas)} h</b><em>${p.promTramo != null ? num(p.promTramo) + ' h/día' : ''}</em><small>${p.origen === 'lectura' ? 'Lectura' : p.origen === 'alta' ? 'Alta' : p.origen === 'service' ? 'Service' : 'Uso'}</small>${puedeEditar && p.origen === 'lectura' && !String(p.id).startsWith('cl-') ? `<button class="x" data-act="borrar-lectura" data-lid="${esc(p.id)}" aria-label="Borrar lectura">×</button>` : ''}</li>`).join('');
+    const hist = e.tramos.slice().reverse().map(p => `<li><span>${esc(fmtCorta(p.fecha))}</span><b>${num(p.horas)} h</b><em>${p.promTramo != null ? num(p.promTramo) + ' h/día' : ''}</em><small>${p.origen === 'lectura' ? 'Lectura' + (p.por ? ' · ' + esc(p.por) : '') : p.origen === 'alta' ? 'Alta' : p.origen === 'service' ? 'Service' : 'Uso'}</small>${puedeEditar && p.origen === 'lectura' && !String(p.id).startsWith('cl-') ? `<button class="x" data-act="borrar-lectura" data-lid="${esc(p.id)}" aria-label="Borrar lectura">×</button>` : ''}</li>`).join('');
     const cab = centroSel === 'Todos' && centroDe(t) !== cAnt ? `<h2 class="centro-tit">${esc(cAnt = centroDe(t))}</h2>` : '';
     const p = e.parada;
     const banda = p ? `<div class="stop-banda"><b>⛔ PARADO</b> desde ${esc(fmtDia(p.desde).toLowerCase())} (${diasEntre(p.desde, hoy()) + 1} día${diasEntre(p.desde, hoy()) ? 's' : ''}) · ${esc(p.motivo)}${p.nota ? ' — ' + esc(p.nota) : ''}</div>` : '';
@@ -658,7 +670,7 @@ function dibujarServices() {
   const ids = new Set(visibles().map(t => t.id));
   const l = registros.filter(r => r.tipo === 'service' && (ids.has(r.tractorId) || (centroSel === 'Todos' && String(r.tractorId).startsWith('sin:'))))
     .sort((a, b) => (b.fecha > a.fecha ? 1 : b.fecha < a.fecha ? -1 : (b.ts || 0) - (a.ts || 0)));
-  const priv = store?.modo === 'nube' ? `<p class="sv-priv"><button class="chip" data-sv="reglas">🔒 Hacer privado el historial (paso en Firebase)</button></p>` : '';
+  const priv = store?.modo === 'nube' ? `<p class="sv-priv"><button class="chip" data-sv="reglas">🔒 Permisos en Firebase (privacidad y cuentas)</button></p>` : '';
   el.innerHTML = `<div class="sv-head"><h2>Historial de service</h2><button class="btn sv-nuevo" data-sv="nuevo">🔧 Registrar service</button></div>` +
     (l.length ? `<div class="sv-lista">` + l.map(r => {
       const t = tractores.find(x => x.id === r.tractorId);
@@ -670,6 +682,54 @@ function dibujarServices() {
     }).join('') + `</div>` : `<p class="sin">Todavía no hay services registrados${centroSel !== 'Todos' ? ' en ' + esc(centroSel) : ''}.</p>`) + priv;
 }
 let svAbierto = null, pendienteService = false;
+// ---------- entrar: correo y contraseña (encargados) o Google (Lucas) ----------
+let modoEntrar = 'entrar';
+function abrirEntrar(modo = 'entrar') {
+  modoEntrar = modo;
+  const crear = modo === 'crear';
+  $('#e-titulo').textContent = crear ? 'Crear cuenta' : 'Entrar';
+  $('#e-nombre-box').hidden = !crear;
+  $('#e-nombre').required = crear;
+  $('#e-clave').autocomplete = crear ? 'new-password' : 'current-password';
+  $('#e-ok').textContent = crear ? 'Crear cuenta' : 'Entrar';
+  $('#e-cambiar').textContent = crear ? 'Ya tengo cuenta: entrar' : 'No tengo cuenta: crear una';
+  $('#e-olvide').hidden = crear;
+  $('#e-err').textContent = '';
+  if (!$('#dlg-entrar').open) $('#dlg-entrar').showModal();
+}
+const errorEntrar = e => ({
+  'auth/invalid-email': 'El correo no es válido.',
+  'auth/missing-password': 'Poné la contraseña.',
+  'auth/invalid-credential': 'Correo o contraseña incorrectos.',
+  'auth/wrong-password': 'Correo o contraseña incorrectos.',
+  'auth/user-not-found': 'No hay una cuenta con ese correo. Tocá «Crear una».',
+  'auth/email-already-in-use': 'Ya hay una cuenta con ese correo. Tocá «Entrar».',
+  'auth/weak-password': 'La contraseña tiene que tener al menos 6 letras o números.',
+  'auth/too-many-requests': 'Demasiados intentos. Esperá unos minutos.',
+  'auth/network-request-failed': 'No hay conexión. Probá de nuevo.',
+  'auth/operation-not-allowed': 'Todavía no está activado el ingreso con correo. Avisale a Lucas.'
+}[e.code] || 'No se pudo: ' + (e.message || e));
+$('#e-cambiar').onclick = () => abrirEntrar(modoEntrar === 'crear' ? 'entrar' : 'crear');
+$('#e-google').onclick = () => { $('#dlg-entrar').close(); store.entrar(); };
+$('#e-olvide').onclick = async () => {
+  const mail = $('#e-mail').value.trim();
+  if (!mail) { $('#e-err').textContent = 'Escribí tu correo y tocá de nuevo «Me olvidé la contraseña».'; return; }
+  try { await store.recuperar(mail); $('#e-err').textContent = 'Te mandamos un correo para cambiar la contraseña. Mirá también en spam.'; }
+  catch (e) { $('#e-err').textContent = errorEntrar(e); }
+};
+$('#f-entrar').onsubmit = async e => {
+  e.preventDefault();
+  const mail = $('#e-mail').value.trim(), clave = $('#e-clave').value, nombre = $('#e-nombre').value.trim().replace(/\s+/g, ' ');
+  if (modoEntrar === 'crear' && nombre.length < 2) { $('#e-err').textContent = 'Poné tu nombre.'; return; }
+  const btn = $('#e-ok'); btn.disabled = true;
+  try {
+    if (modoEntrar === 'crear') await store.crearCuenta(nombre.slice(0, 60), mail, clave);
+    else await store.entrarCorreo(mail, clave);
+    $('#dlg-entrar').close(); $('#e-clave').value = '';
+    toast(modoEntrar === 'crear' ? 'Cuenta creada. Ya podés actualizar horómetros.' : 'Listo, entraste.');
+  } catch (err) { $('#e-err').textContent = errorEntrar(err); }
+  finally { btn.disabled = false; }
+};
 // Texto de reglas de Firestore con el correo de la cuenta abierta (no se guarda en el código público).
 function textoReglas(mail) {
   return `rules_version = '2';
@@ -681,6 +741,14 @@ service cloud.firestore {
     // Historial de service y fotos: solo Lucas.
     match /services/{id} { allow read, write: if esLucas(); }
     match /fotos/{id} { allow read, write: if esLucas(); }
+    // Los encargados con cuenta de correo pueden sumar lecturas del horómetro (no borrar ni cambiar).
+    match /lecturas/{id} {
+      allow create: if request.auth != null && request.auth.token.firebase.sign_in_provider == 'password'
+        && request.resource.data.keys().hasOnly(['tractorId', 'fecha', 'horas', 'ts', 'por'])
+        && request.resource.data.tractorId is string && request.resource.data.fecha is string
+        && request.resource.data.horas is number && request.resource.data.ts is number
+        && request.resource.data.por is string && request.resource.data.por.size() <= 60;
+    }
     // El resto lo ven todos y lo carga solo Lucas.
     match /{col}/{id} {
       allow read: if col != 'services' && col != 'fotos';
@@ -829,7 +897,7 @@ $('#lista').addEventListener('click', e => {
     abrirFoto(r);
   } else abrirUso(null, r);
 });
-$('#btn-entrar').onclick = () => puedeEditar ? store.salir() : store.entrar();
+$('#btn-entrar').onclick = () => rol !== 'ver' ? store.salir() : abrirEntrar();
 $('#centros').addEventListener('click', e => {
   const b = e.target.closest('[data-centro]'); if (!b) return;
   centroSel = b.dataset.centro; guardar('ht-centro', centroSel); filtro = null; dibujar();
@@ -851,8 +919,8 @@ $('#vista-horo').addEventListener('click', e => {
   if (b.dataset.act === 'volver') { detalle = null; dibujarHorometros(); scrollTo({ top: 0 }); return; }
   const id = b.closest('.hc').dataset.id;
   if (b.dataset.act === 'ver') { abiertos.has(id) ? abiertos.delete(id) : abiertos.add(id); dibujarHorometros(); return; }
+  if (b.dataset.act === 'lectura') { if (puedeHoras) abrirLectura(id); return; }
   if (!puedeEditar) return;
-  if (b.dataset.act === 'lectura') abrirLectura(id);
   if (b.dataset.act === 'service-t') abrirService(id);
   if (b.dataset.act === 'editar-t') abrirTractor(tractores.find(t => t.id === id));
   if (b.dataset.act === 'stop') abrirStop(id);
@@ -910,7 +978,7 @@ $('#f-parada').onsubmit = e => {
   $('#dlg-parada').close();
 };
 function abrirLectura(tractorId) {
-  if (!tractores.length) { abrirTractor(); return; }
+  if (!tractores.length) { if (puedeEditar) abrirTractor(); return; }
   $('#l-tractor').innerHTML = opcionesTractor(tractorId || tractores[0].id);
   $('#l-fecha').value = hoy();
   $('#l-horas').value = '';
@@ -938,7 +1006,10 @@ $('#f-lectura').onsubmit = e => {
   if (isNaN(h) || h < 0) { $('#l-err').textContent = 'Poné las horas que marca el horómetro (solo números).'; return; }
   if (f > hoy()) { $('#l-err').textContent = 'La fecha no puede ser futura.'; return; }
   // Se guarda lo que puso, con un solo toque (aunque sea menor que el dato anterior).
-  store.poner('lecturas', { id: nuevoId(), tractorId: t.id, fecha: f, horas: h, ts: Date.now() });
+  const l = { id: nuevoId(), tractorId: t.id, fecha: f, horas: h, ts: Date.now() };
+  // Si la carga un encargado, queda su nombre.
+  if (rol === 'horas') { const u = store.usuario?.(); l.por = String(u?.displayName || 'Encargado').slice(0, 60); }
+  store.poner('lecturas', l);
   $('#dlg-lectura').close();
   toast(`Horómetro de ${t.nombre}: ${num(h)} h`);
 };
@@ -1065,7 +1136,7 @@ async function iniciar() {
     mostrarAviso('No se pudo conectar con la base compartida. Uso el modo prueba en este celular.');
     store = storeLocal();
   }
-  if (store.modo === 'nube' && !firebase.auth().currentUser) puedeEditar = false;
+  if (store.modo === 'nube' && !firebase.auth().currentUser) ponerRol('ver');
   actualizarModo();
   store.escuchar(d => { base = d; combinar(); });
   cargarHistorial();

@@ -205,3 +205,6 @@ body.solo-ver #tabs [data-tab=service]{display:none}
 .reglas-pasos{margin:0 0 10px;padding-left:20px;line-height:1.5}
 .reglas-txt{background:#1f2a1c;color:#e8efe3;font-size:12px;padding:10px;border-radius:10px;overflow:auto;max-height:38vh;white-space:pre;margin:0 0 12px}
 .sv-priv{margin:18px 0 0;font-size:14px}
+.e-links{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 0}
+.e-google{border-top:1px solid #e3e6df;padding-top:12px}
+body.operador .hc-acts .btn[data-act=lectura]{display:block}
