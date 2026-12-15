@@ -166,10 +166,21 @@ function actualizarModo() {
 }
 
 // ---------- cálculos ----------
+// El último service es el más reciente por fecha (no el número más alto): así un dato mal cargado
+// se corrige con el service nuevo. El dato de la ficha cuenta desde el día que se cargó o editó.
+function ultimoServ(t, rs) {
+  let m = { v: +t.ultimoService || 0, f: t.ultimoServiceFecha || (t.creado ? fechaLocal(new Date(t.creado)) : ''), ts: t.ultimoServiceTs || t.creado || 0 };
+  for (const r of rs) {
+    if (r.tipo !== 'service' || isNaN(+r.fin)) continue;
+    const f = String(r.fecha || ''), ts = r.ts || 0;
+    if (f > m.f || (f === m.f && ts >= m.ts)) m = { v: +r.fin, f, ts };
+  }
+  return m.v;
+}
 function calc(t) {
   const rs = registros.filter(r => r.tractorId === t.id);
   const actual = Math.max(+t.horoInicial || 0, ...rs.map(r => +r.fin || 0));
-  const ultS = Math.max(+t.ultimoService || 0, ...rs.filter(r => r.tipo === 'service').map(r => +r.fin || 0));
+  const ultS = ultimoServ(t, rs);
   const int = Math.max(1, +t.intervalo || 250);
   const usadas = actual - ultS;
   const faltan = int - usadas;
@@ -394,8 +405,8 @@ function dibujarLista() {
 function dibujarResumen() {
   const mes = hoy().slice(0, 7);
   const hMes = registros.filter(r => r.tipo !== 'service' && String(r.fecha).startsWith(mes)).reduce((a, r) => a + (r.fin - r.inicio), 0);
-  const venc = tractores.filter(t => calc(t).estado === 'vencido').length;
-  const pron = tractores.filter(t => calc(t).estado === 'pronto').length;
+  const venc = tractores.filter(t => estimar(t).estado === 'vencido').length;
+  const pron = tractores.filter(t => estimar(t).estado === 'pronto').length;
   const nombreMes = new Date().toLocaleDateString('es-AR', { month: 'long' });
   let txt = `<b>${num(hMes)} h</b> trabajadas en ${esc(nombreMes)}`;
   if (venc) txt += ` · <b>${venc}</b> con service vencido`;
@@ -714,6 +725,8 @@ $('#f-tractor').onsubmit = e => {
   if (ult > horo) { $('#t-err').textContent = 'El último service no puede ser mayor que el horómetro actual.'; return; }
   // Al editar, el horómetro de alta queda como estaba; si cambió el número, se guarda como lectura de hoy.
   const t = { ...(tEdit || {}), id: tEdit?.id || nuevoId(), nombre, modelo: $('#t-modelo').value.trim(), centro: $('#t-centro').value, area: $('#t-area').value.trim(), info: $('#t-info').value.trim(), horoInicial: tEdit ? tEdit.horoInicial : horo, intervalo: int, ultimoService: ult };
+  // Si se cambió a mano el último service, pasa a ser el dato más nuevo.
+  if (tEdit && ult !== calc(tEdit).ultS) { t.ultimoServiceFecha = hoy(); t.ultimoServiceTs = Date.now(); }
   delete t.ejemplo;
   if (!tEdit) t.creado = Date.now();
   store.poner('tractores', t);
