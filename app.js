@@ -17,9 +17,11 @@ const nuevoId = () => Date.now().toString(36) + Math.random().toString(36).slice
 const leer = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 const CENTROS = ['La Suerte', 'La Matilde', 'Las Coloraditas'];
-const centroDe = t => CENTROS.includes(t.centro) ? t.centro : 'Sin centro';
+// Centros: los tres fijos más los que Lucas agrega al cargar un tractor (por ejemplo «Maquinaria»).
+const centroDe = t => (typeof t.centro === 'string' && t.centro.trim()) ? t.centro.trim() : 'Sin centro';
+const listaCentros = () => [...CENTROS, ...[...new Set(tractores.map(centroDe))].filter(c => !CENTROS.includes(c) && c !== 'Sin centro').sort((a, b) => a.localeCompare(b))];
 let centroSel = leer('ht-centro', 'Todos');
-const ordenCentro = c => { const i = CENTROS.indexOf(c); return i < 0 ? 99 : i; };
+const ordenCentro = c => { const i = listaCentros().indexOf(c); return i < 0 ? 99 : i; };
 const visibles = () => tractores.filter(t => centroSel === 'Todos' || centroDe(t) === centroSel)
   .sort((a, b) => ordenCentro(centroDe(a)) - ordenCentro(centroDe(b)) || a.nombre.localeCompare(b.nombre));
 // Tractores para importar de una vez (los carga Lucas tocando «Importar»; no se duplican).
@@ -325,7 +327,7 @@ function tablaResumen(lista) {
 
 function dibujarCentros() {
   const hay = tractores.some(t => centroDe(t) === 'Sin centro');
-  const ops = ['Todos', ...CENTROS, ...(hay ? ['Sin centro'] : [])];
+  const ops = ['Todos', ...listaCentros(), ...(hay ? ['Sin centro'] : [])];
   if (!ops.includes(centroSel)) centroSel = 'Todos';
   $('#centros').innerHTML = ops.map(c => {
     const n = c === 'Todos' ? tractores.length : tractores.filter(t => centroDe(t) === c).length;
@@ -333,6 +335,8 @@ function dibujarCentros() {
   }).join('');
 }
 function mostrarVista() {
+  // El historial de service lo ve solo Lucas (con la cuenta abierta).
+  if (vista === 'service' && !puedeEditar) vista = 'horo';
   $('#vista-horo').hidden = vista !== 'horo';
   $('#vista-uso').hidden = vista !== 'uso';
   $('#vista-service').hidden = vista !== 'service';
@@ -380,6 +384,7 @@ function dibujarFlota() {
 function dibujarLista() {
   const lista = registros
     .filter(r => !filtro || r.tractorId === filtro)
+    .filter(r => puedeEditar || r.tipo !== 'service')
     .filter(r => centroSel === 'Todos' || centroDe(tractores.find(t => t.id === r.tractorId) || {}) === centroSel)
     .sort((a, b) => (b.fecha > a.fecha ? 1 : b.fecha < a.fecha ? -1 : (b.ts || 0) - (a.ts || 0)))
     .slice(0, filtro ? 300 : 80);
@@ -448,7 +453,7 @@ function toast(texto, boton, accion) {
 }
 
 // ---------- formularios ----------
-const opcionesTractor = sel => [...CENTROS, 'Sin centro'].map(c => {
+const opcionesTractor = sel => [...listaCentros(), 'Sin centro'].map(c => {
   const ts = tractores.filter(t => centroDe(t) === c).sort((a, b) => a.nombre.localeCompare(b.nombre));
   return ts.length ? `<optgroup label="${esc(c)}">` + ts.map(t => `<option value="${esc(t.id)}" ${t.id === sel ? 'selected' : ''}>${esc(t.nombre)}</option>`).join('') + '</optgroup>' : '';
 }).join('');
@@ -632,6 +637,7 @@ $('#f-service').onsubmit = async e => {
 // ---------- historial de service ----------
 function dibujarServices() {
   const el = $('#vista-service'); if (!el) return;
+  if (!puedeEditar) { el.innerHTML = ''; return; }
   const ids = new Set(visibles().map(t => t.id));
   const l = registros.filter(r => r.tipo === 'service' && (ids.has(r.tractorId) || (centroSel === 'Todos' && String(r.tractorId).startsWith('sin:'))))
     .sort((a, b) => (b.fecha > a.fecha ? 1 : b.fecha < a.fecha ? -1 : (b.ts || 0) - (a.ts || 0)));
@@ -690,7 +696,10 @@ function abrirTractor(t) {
   $('#t-titulo').textContent = t ? 'Editar tractor' : 'Nuevo tractor';
   $('#t-nombre').value = t?.nombre || '';
   $('#t-modelo').value = t?.modelo || '';
-  $('#t-centro').innerHTML = CENTROS.map(c => `<option ${c === (t?.centro || (centroSel !== 'Todos' && CENTROS.includes(centroSel) ? centroSel : CENTROS[0])) ? 'selected' : ''}>${esc(c)}</option>`).join('');
+  const cs = listaCentros(), elegido = t ? centroDe(t) : (cs.includes(centroSel) ? centroSel : cs[0]);
+  if (!cs.includes(elegido)) cs.push(elegido);
+  $('#t-centro').innerHTML = cs.map(c => `<option ${c === elegido ? 'selected' : ''}>${esc(c)}</option>`).join('') + `<option value="__nuevo">＋ Agregar centro…</option>`;
+  $('#t-centro').dataset.antes = elegido;
   $('#t-area').value = t?.area || '';
   $('#t-info').value = t?.info || '';
   $('#dl-areas').innerHTML = [...new Set(tractores.map(x => x.area).filter(Boolean))].map(a => `<option value="${esc(a)}">`).join('');
@@ -714,6 +723,15 @@ $('#t-borrar').onclick = () => {
   $('#dlg-tractor').close();
   toast('Tractor borrado');
 };
+$('#t-centro').onchange = () => {
+  const sel = $('#t-centro');
+  if (sel.value !== '__nuevo') { sel.dataset.antes = sel.value; return; }
+  const n = (prompt('Nombre del nuevo centro (por ejemplo: Maquinaria)') || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (!n || n === 'Todos' || n === 'Sin centro') { sel.value = sel.dataset.antes || CENTROS[0]; return; }
+  const ya = [...sel.options].find(o => o.value.toLowerCase() === n.toLowerCase() && o.value !== '__nuevo');
+  if (!ya) { const o = document.createElement('option'); o.textContent = n; sel.insertBefore(o, sel.lastElementChild); }
+  sel.value = ya ? ya.value : n; sel.dataset.antes = sel.value;
+};
 $('#f-tractor').onsubmit = e => {
   e.preventDefault();
   const nombre = $('#t-nombre').value.trim(), horo = numero($('#t-horo').value), int = numero($('#t-intervalo').value);
@@ -724,6 +742,7 @@ $('#f-tractor').onsubmit = e => {
   if (isNaN(ult)) ult = tEdit ? calc(tEdit).ultS : horo;
   if (ult > horo) { $('#t-err').textContent = 'El último service no puede ser mayor que el horómetro actual.'; return; }
   // Al editar, el horómetro de alta queda como estaba; si cambió el número, se guarda como lectura de hoy.
+  if ($('#t-centro').value === '__nuevo') { $('#t-err').textContent = 'Elegí un centro.'; return; }
   const t = { ...(tEdit || {}), id: tEdit?.id || nuevoId(), nombre, modelo: $('#t-modelo').value.trim(), centro: $('#t-centro').value, area: $('#t-area').value.trim(), info: $('#t-info').value.trim(), horoInicial: tEdit ? tEdit.horoInicial : horo, intervalo: int, ultimoService: ult };
   // Si se cambió a mano el último service, pasa a ser el dato más nuevo.
   if (tEdit && ult !== calc(tEdit).ultS) { t.ultimoServiceFecha = hoy(); t.ultimoServiceTs = Date.now(); }

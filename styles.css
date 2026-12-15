@@ -200,3 +200,5 @@ dialog.recorte{width:min(720px,calc(100% - 16px))}
 .rec-box{padding:16px;display:flex;flex-direction:column;gap:10px}
 .rec-area{height:min(60vh,520px);background:#111;border-radius:10px;overflow:hidden}
 .rec-area img{display:block;max-width:100%}
+
+body.solo-ver #tabs [data-tab=service]{display:none}
