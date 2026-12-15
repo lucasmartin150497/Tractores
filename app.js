@@ -89,11 +89,13 @@ function storeLocal() {
   const data = leer(K, null) || ejemplo();
   data.lecturas ||= [];
   data.paradas ||= [];
+  data.services ||= [];
   let aviso = () => {};
-  const save = () => { guardar(K, data); aviso(data); };
+  const save = () => { guardar(K, data); aviso({ ...data, privOk: true }); };
   return {
     modo: 'local',
-    escuchar(f) { aviso = f; f(data); },
+    privado() {},
+    escuchar(f) { aviso = f; f({ ...data, privOk: true }); },
     async leer(col, id) { return (data[col] || []).find(x => x.id === id) || null; },
     async poner(col, obj) {
       data[col] = data[col] || [];
@@ -102,6 +104,7 @@ function storeLocal() {
       save();
     },
     async borrar(col, id) { data[col] = (data[col] || []).filter(x => x.id !== id); save(); },
+    ponerSeguro(col, obj) { return this.poner(col, obj); },
     async borrarEjemplos() {
       data.tractores = data.tractores.filter(x => !x.ejemplo);
       data.registros = data.registros.filter(x => !x.ejemplo);
@@ -128,9 +131,18 @@ async function storeFirebase(cfg) {
   try { await auth.getRedirectResult(); } catch (e) { toast('No se pudo entrar: ' + e.message); }
   // Cualquiera con el link puede ver. Para cargar y editar hay que entrar con la cuenta de Google autorizada.
   auth.onAuthStateChanged(u => { puedeEditar = !!(u && !u.isAnonymous); actualizarModo(); });
-  const estado = { tractores: [], registros: [], lecturas: [], paradas: [] };
+  const estado = { tractores: [], registros: [], lecturas: [], paradas: [], services: [] };
+  let aviso = null, privado = null, quiere = false;
   return {
     modo: 'nube',
+    // Los services y sus fotos son privados: solo se leen con la cuenta de Lucas abierta.
+    privado(on) {
+      quiere = on;
+      if (on && !privado && aviso) {
+        privado = fs.collection('services').onSnapshot(s => { estado.services = s.docs.map(d => ({ ...d.data(), id: d.id })); estado.privOk = true; aviso(estado); },
+          () => { estado.services = []; estado.privOk = false; aviso(estado); });
+      } else if (!on && privado) { privado(); privado = null; estado.services = []; estado.privOk = false; aviso && aviso(estado); }
+    },
     async entrar() {
       const prov = new firebase.auth.GoogleAuthProvider();
       try { await auth.signInWithPopup(prov); }
@@ -141,6 +153,8 @@ async function storeFirebase(cfg) {
     },
     salir() { return auth.signOut(); },
     escuchar(f) {
+      aviso = f;
+      if (quiere) this.privado(true);
       for (const col of ['tractores', 'registros', 'lecturas', 'paradas']) {
         fs.collection(col).onSnapshot(s => {
           estado[col] = s.docs.map(d => ({ ...d.data(), id: d.id }));
@@ -150,6 +164,8 @@ async function storeFirebase(cfg) {
     },
     // Sin "await" para no trabar la app cuando no hay señal: Firebase la sube después.
     poner(col, obj) { const { id, ...resto } = obj; fs.collection(col).doc(id).set(resto).catch(e => toast(e.code === 'permission-denied' ? 'Esta cuenta no tiene permiso para cargar datos.' : 'No se guardó: ' + e.message)); return Promise.resolve(); },
+    // Espera la confirmación del servidor (para mudar datos sin perder nada).
+    ponerSeguro(col, obj) { const { id, ...resto } = obj; return fs.collection(col).doc(id).set(resto); },
     borrar(col, id) { fs.collection(col).doc(id).delete().catch(e => toast(e.code === 'permission-denied' ? 'Esta cuenta no tiene permiso para borrar.' : 'No se borró: ' + e.message)); return Promise.resolve(); },
     async borrarEjemplos() {},
     async leer(col, id) { const d = await fs.collection(col).doc(id).get(); return d.exists ? { ...d.data(), id: d.id } : null; }
@@ -161,6 +177,7 @@ function actualizarModo() {
   if (pendienteService && puedeEditar) { pendienteService = false; setTimeout(() => abrirService(), 300); }
   const nube = store?.modo === 'nube';
   document.body.classList.toggle('solo-ver', !puedeEditar);
+  store?.privado?.(puedeEditar);
   const b = $('#btn-entrar');
   b.hidden = !nube;
   b.textContent = puedeEditar ? 'Salir' : 'Entrar';
@@ -201,7 +218,7 @@ function puntos(t) {
   const otros = lecturas.some(l => l.tractorId === t.id) || registros.some(r => r.tractorId === t.id);
   // El horómetro con el que se dio de alta cuenta como primera lectura (si no sabemos la fecha y hay otros datos, se omite).
   if (t.creado || !otros) ps.push({ fecha: fechaLocal(new Date(t.creado || Date.now())), horas: +t.horoInicial || 0, origen: 'alta' });
-  for (const l of lecturas.filter(l => l.tractorId === t.id)) ps.push({ fecha: l.fecha, horas: +l.horas, origen: 'lectura', id: l.id, ts: l.ts });
+  for (const l of lecturas.filter(l => l.tractorId === t.id)) ps.push({ fecha: l.fecha, horas: +l.horas, origen: l.deService ? 'service' : 'lectura', id: l.id, ts: l.ts });
   for (const r of registros.filter(r => r.tractorId === t.id)) ps.push({ fecha: r.fecha, horas: +r.fin, origen: r.tipo });
   return ps.filter(p => p.fecha && !isNaN(p.horas)).sort((a, b) => (a.fecha > b.fecha ? 1 : a.fecha < b.fecha ? -1 : a.horas - b.horas));
 }
@@ -622,12 +639,12 @@ $('#f-service').onsubmit = async e => {
     }
     btn.disabled = false; btn.textContent = 'Guardar service';
   }
-  store.poner('registros', r);
+  guardarService(r, ant);
   if (ant) {
     // La foto anterior se borra si se quitó o se cambió por otra.
     if (ant.fotoId && r.fotoId !== ant.fotoId && !deClaude) store.borrar('fotos', ant.fotoId);
     // Los cargados desde el chat no se pueden cambiar en el archivo: se ocultan y queda esta copia.
-    if (deClaude) store.poner('registros', { id: 'oc-' + ant.id, tipo: 'oculta', oculta: ant.id, ts: Date.now() });
+    if (deClaude) store.poner('services', { id: 'oc-' + ant.id, tipo: 'oculta', oculta: ant.id, ts: Date.now() });
   }
   svEdit = null;
   $('#dlg-service').close();
@@ -641,6 +658,7 @@ function dibujarServices() {
   const ids = new Set(visibles().map(t => t.id));
   const l = registros.filter(r => r.tipo === 'service' && (ids.has(r.tractorId) || (centroSel === 'Todos' && String(r.tractorId).startsWith('sin:'))))
     .sort((a, b) => (b.fecha > a.fecha ? 1 : b.fecha < a.fecha ? -1 : (b.ts || 0) - (a.ts || 0)));
+  const priv = store?.modo === 'nube' ? `<p class="sv-priv"><button class="chip" data-sv="reglas">🔒 Hacer privado el historial (paso en Firebase)</button></p>` : '';
   el.innerHTML = `<div class="sv-head"><h2>Historial de service</h2><button class="btn sv-nuevo" data-sv="nuevo">🔧 Registrar service</button></div>` +
     (l.length ? `<div class="sv-lista">` + l.map(r => {
       const t = tractores.find(x => x.id === r.tractorId);
@@ -649,9 +667,39 @@ function dibujarServices() {
         ${mini ? `<img src="${esc(mini)}" alt="">` : `<span class="sv-sin">Sin foto</span>`}
         <span class="sv-txt"><b>${esc(t?.nombre || nombreT(r.tractorId))}</b><small>${esc(t ? lugarDe(t) : '')}</small>
         <span>${esc(fmtDia(r.fecha))} · a las ${num(r.fin)} h</span>${r.nota ? `<em>${esc(r.nota)}</em>` : ''}</span></button>`;
-    }).join('') + `</div>` : `<p class="sin">Todavía no hay services registrados${centroSel !== 'Todos' ? ' en ' + esc(centroSel) : ''}.</p>`);
+    }).join('') + `</div>` : `<p class="sin">Todavía no hay services registrados${centroSel !== 'Todos' ? ' en ' + esc(centroSel) : ''}.</p>`) + priv;
 }
 let svAbierto = null, pendienteService = false;
+// Texto de reglas de Firestore con el correo de la cuenta abierta (no se guarda en el código público).
+function textoReglas(mail) {
+  return `rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function esLucas() {
+      return request.auth != null && request.auth.token.email == '${mail}' && request.auth.token.email_verified == true;
+    }
+    // Historial de service y fotos: solo Lucas.
+    match /services/{id} { allow read, write: if esLucas(); }
+    match /fotos/{id} { allow read, write: if esLucas(); }
+    // El resto lo ven todos y lo carga solo Lucas.
+    match /{col}/{id} {
+      allow read: if col != 'services' && col != 'fotos';
+      allow write: if esLucas();
+    }
+  }
+}`;
+}
+function abrirReglas() {
+  const u = window.firebase?.auth?.().currentUser;
+  if (!u || !u.email) { toast('Entrá con tu cuenta para ver este paso.'); return; }
+  $('#reglas-txt').textContent = textoReglas(u.email.replace(/[^\w.@+-]/g, ''));
+  $('#dlg-reglas').showModal();
+}
+$('#reglas-copiar').onclick = async () => {
+  const txt = $('#reglas-txt').textContent;
+  try { await navigator.clipboard.writeText(txt); toast('Copiado. Ahora pegalo en Firebase → Firestore → Reglas.'); }
+  catch { const r = document.createRange(); r.selectNodeContents($('#reglas-txt')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); toast('Mantené apretado el texto y tocá Copiar.'); }
+};
 async function abrirFoto(r) {
   svAbierto = r;
   const t = tractores.find(x => x.id === r.tractorId);
@@ -674,14 +722,15 @@ async function abrirFoto(r) {
 $('#foto-borrar').onclick = () => {
   const b = $('#foto-borrar'), r = svAbierto; if (!r) return;
   if (!b.classList.contains('seguro')) { b.classList.add('seguro'); b.textContent = 'Sí, borrar'; return; }
-  if (r.fuente === 'claude') store.poner('registros', { id: 'oc-' + r.id, tipo: 'oculta', oculta: r.id, ts: Date.now() });
-  else { store.borrar('registros', r.id); if (r.fotoId) store.borrar('fotos', r.fotoId); }
+  if (r.fuente === 'claude') store.poner('services', { id: 'oc-' + r.id, tipo: 'oculta', oculta: r.id, ts: Date.now() });
+  else borrarService(r);
   $('#dlg-foto').close();
   toast('Service borrado');
 };
 $('#foto-editar').onclick = () => { const r = svAbierto; if (!r || !puedeEditar) return; $('#dlg-foto').close(); abrirService(null, r); };
 $('#vista-service').addEventListener('click', e => {
   const b = e.target.closest('[data-sv]'); if (!b) return;
+  if (b.dataset.sv === 'reglas') { abrirReglas(); return; }
   if (b.dataset.sv === 'nuevo') {
     if (puedeEditar) { abrirService(); return; }
     if (store?.entrar) { pendienteService = true; toast('Entrá con tu cuenta de Google para cargar el service.'); store.entrar(); }
@@ -715,7 +764,7 @@ $('#t-borrar').onclick = () => {
   const b = $('#t-borrar');
   const n = registros.filter(r => r.tractorId === tEdit.id).length;
   if (!b.classList.contains('seguro')) { b.classList.add('seguro'); b.textContent = n ? `Sí, borrar con sus ${n} registros` : 'Sí, borrar'; return; }
-  for (const r of registros.filter(r => r.tractorId === tEdit.id)) store.borrar('registros', r.id);
+  for (const r of registros.filter(r => r.tractorId === tEdit.id && !String(r.id).startsWith('cl-'))) { store.borrar(r.tipo === 'service' ? 'services' : 'registros', r.id); if (r.fotoId) store.borrar('fotos', r.fotoId); }
   for (const l of lecturas.filter(l => l.tractorId === tEdit.id)) store.borrar('lecturas', l.id);
   for (const x of paradas.filter(x => x.tractorId === tEdit.id)) store.borrar('paradas', x.id);
   store.borrar('tractores', tEdit.id);
@@ -745,7 +794,7 @@ $('#f-tractor').onsubmit = e => {
   if ($('#t-centro').value === '__nuevo') { $('#t-err').textContent = 'Elegí un centro.'; return; }
   const t = { ...(tEdit || {}), id: tEdit?.id || nuevoId(), nombre, modelo: $('#t-modelo').value.trim(), centro: $('#t-centro').value, area: $('#t-area').value.trim(), info: $('#t-info').value.trim(), horoInicial: tEdit ? tEdit.horoInicial : horo, intervalo: int, ultimoService: ult };
   // Si se cambió a mano el último service, pasa a ser el dato más nuevo.
-  if (tEdit && ult !== calc(tEdit).ultS) { t.ultimoServiceFecha = hoy(); t.ultimoServiceTs = Date.now(); }
+  if (tEdit && ult !== calc(tEdit).ultS) { t.ultimoServiceFecha = hoy(); t.ultimoServiceTs = Date.now(); t.ultimoServiceAlta = { v: ult, f: t.ultimoServiceFecha, ts: t.ultimoServiceTs }; }
   delete t.ejemplo;
   if (!tEdit) t.creado = Date.now();
   store.poner('tractores', t);
@@ -946,10 +995,58 @@ function combinar() {
   }));
   // Services del chat que Lucas borró o modificó desde la app.
   const ocultas = new Set((base.registros || []).filter(r => r.tipo === 'oculta').map(r => r.oculta));
-  registros = (base.registros || []).filter(r => r.tipo !== 'oculta').concat(sv.filter(r => !ocultas.has(r.id)));
+  // Services viejos que quedaron en la lista pública: se mudan a la parte privada (ver migrarServices).
+  const priv = base.services || [];
+  for (const r of priv) if (r.tipo === 'oculta') ocultas.add(r.oculta);
+  const idsPriv = new Set(priv.map(r => r.id));
+  const usos = (base.registros || []).filter(r => r.tipo !== 'oculta' && !idsPriv.has(r.id));
+  registros = usos.concat(priv.filter(r => r.tipo === 'service'), sv.filter(r => !ocultas.has(r.id)));
+  migrarServices();
   lecturas = (base.lecturas || []).concat(lc);
   paradas = base.paradas || [];
   dibujar();
+}
+// ---------- services privados ----------
+// Cada service se guarda en 'services' (solo Lucas). Lo que ven todos queda en la ficha del tractor
+// (último service) y como lectura del horómetro ese día, sin el detalle ni la foto.
+const svDe = tid => registros.filter(r => r.tipo === 'service' && r.tractorId === tid);
+function sincronizarTractor(tid, lista) {
+  const t = base.tractores.find(x => x.id === tid); if (!t) return;
+  const alta = t.ultimoServiceAlta || { v: +t.ultimoService || 0, f: t.ultimoServiceFecha || (t.creado ? fechaLocal(new Date(t.creado)) : ''), ts: t.ultimoServiceTs || t.creado || 0 };
+  let m = alta;
+  for (const r of lista) {
+    if (isNaN(+r.fin)) continue;
+    const f = String(r.fecha || ''), ts = r.ts || 0;
+    if (f > m.f || (f === m.f && ts >= m.ts)) m = { v: +r.fin, f, ts };
+  }
+  if (t.ultimoServiceAlta && t.ultimoService === m.v && t.ultimoServiceFecha === m.f && t.ultimoServiceTs === m.ts) return;
+  store.poner('tractores', { ...t, ultimoServiceAlta: alta, ultimoService: m.v, ultimoServiceFecha: m.f, ultimoServiceTs: m.ts });
+}
+function guardarService(r, ant) {
+  store.poner('services', r);
+  store.poner('lecturas', { id: 'sv-' + r.id, tractorId: r.tractorId, fecha: r.fecha, horas: r.fin, ts: r.ts || Date.now(), deService: true });
+  const quitar = new Set([r.id, ant?.id].filter(Boolean));
+  if (ant && ant.tractorId !== r.tractorId) sincronizarTractor(ant.tractorId, svDe(ant.tractorId).filter(x => !quitar.has(x.id)));
+  sincronizarTractor(r.tractorId, svDe(r.tractorId).filter(x => !quitar.has(x.id)).concat(r));
+}
+function borrarService(r) {
+  store.borrar('services', r.id); store.borrar('registros', r.id); store.borrar('lecturas', 'sv-' + r.id);
+  if (r.fotoId) store.borrar('fotos', r.fotoId);
+  sincronizarTractor(r.tractorId, svDe(r.tractorId).filter(x => x.id !== r.id));
+}
+let migrando = false;
+function migrarServices() {
+  if (migrando || !puedeEditar || !base.privOk) return;
+  const viejos = (base.registros || []).filter(r => r.tipo === 'service' || r.tipo === 'oculta');
+  if (!viejos.length) return;
+  migrando = true;
+  const tids = new Set(viejos.filter(r => r.tipo === 'service').map(r => r.tractorId));
+  for (const tid of tids) sincronizarTractor(tid, registros.filter(r => r.tipo === 'service' && r.tractorId === tid));
+  // Se borra de la lista pública solo cuando la copia privada quedó guardada.
+  Promise.all(viejos.map(r => store.ponerSeguro('services', r).then(() => {
+    if (r.tipo === 'service') store.poner('lecturas', { id: 'sv-' + r.id, tractorId: r.tractorId, fecha: r.fecha, horas: r.fin, ts: r.ts || Date.now(), deService: true });
+    store.borrar('registros', r.id);
+  }))).catch(() => {}).finally(() => setTimeout(() => { migrando = false; }, 5000));
 }
 async function cargarHistorial() {
   try {
