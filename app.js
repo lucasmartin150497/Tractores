@@ -108,6 +108,7 @@ function storeLocal() {
     },
     async borrar(col, id) { data[col] = (data[col] || []).filter(x => x.id !== id); save(); },
     ponerSeguro(col, obj) { return this.poner(col, obj); },
+    async todo(col) { return JSON.parse(JSON.stringify(data[col] || [])); },
     async borrarEjemplos() {
       data.tractores = data.tractores.filter(x => !x.ejemplo);
       data.registros = data.registros.filter(x => !x.ejemplo);
@@ -177,6 +178,7 @@ async function storeFirebase(cfg) {
     poner(col, obj) { const { id, ...resto } = obj; fs.collection(col).doc(id).set(resto).catch(e => toast(e.code === 'permission-denied' ? 'Esta cuenta no tiene permiso para cargar datos.' : 'No se guardó: ' + e.message)); return Promise.resolve(); },
     // Espera la confirmación del servidor (para mudar datos sin perder nada).
     ponerSeguro(col, obj) { const { id, ...resto } = obj; return fs.collection(col).doc(id).set(resto); },
+    async todo(col) { const q = await fs.collection(col).get(); return q.docs.map(d => ({ ...d.data(), id: d.id })); },
     borrar(col, id) { fs.collection(col).doc(id).delete().catch(e => toast(e.code === 'permission-denied' ? 'Esta cuenta no tiene permiso para borrar.' : 'No se borró: ' + e.message)); return Promise.resolve(); },
     async borrarEjemplos() {},
     async leer(col, id) { const d = await fs.collection(col).doc(id).get(); return d.exists ? { ...d.data(), id: d.id } : null; }
@@ -670,7 +672,8 @@ function dibujarServices() {
   const ids = new Set(visibles().map(t => t.id));
   const l = registros.filter(r => r.tipo === 'service' && (ids.has(r.tractorId) || (centroSel === 'Todos' && String(r.tractorId).startsWith('sin:'))))
     .sort((a, b) => (b.fecha > a.fecha ? 1 : b.fecha < a.fecha ? -1 : (b.ts || 0) - (a.ts || 0)));
-  const priv = store?.modo === 'nube' ? `<p class="sv-priv"><button class="chip" data-sv="reglas">🔒 Permisos en Firebase (privacidad y cuentas)</button></p>` : '';
+  const priv = `<p class="sv-priv"><button class="chip" data-sv="copia">💾 Descargar copia de seguridad</button> <button class="chip" data-sv="restaurar">↩️ Restaurar una copia</button>` +
+    (store?.modo === 'nube' ? ` <button class="chip" data-sv="reglas">🔒 Permisos en Firebase (privacidad y cuentas)</button>` : '') + `</p>`;
   el.innerHTML = `<div class="sv-head"><h2>Historial de service</h2><button class="btn sv-nuevo" data-sv="nuevo">🔧 Registrar service</button></div>` +
     (l.length ? `<div class="sv-lista">` + l.map(r => {
       const t = tractores.find(x => x.id === r.tractorId);
@@ -682,6 +685,38 @@ function dibujarServices() {
     }).join('') + `</div>` : `<p class="sin">Todavía no hay services registrados${centroSel !== 'Todos' ? ' en ' + esc(centroSel) : ''}.</p>`) + priv;
 }
 let svAbierto = null, pendienteService = false;
+// ---------- copia de seguridad (solo Lucas) ----------
+const COLS_COPIA = ['tractores', 'registros', 'lecturas', 'paradas', 'services', 'fotos'];
+async function descargarCopia() {
+  if (!puedeEditar) return;
+  toast('Armando la copia…');
+  try {
+    const copia = { app: 'TRACTORES', fecha: new Date().toISOString(), version: 1 };
+    for (const c of COLS_COPIA) copia[c] = await store.todo(c);
+    const blob = new Blob([JSON.stringify(copia)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = `tractores-copia-${hoy()}.json`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    const n = c => copia[c].length;
+    toast(`Copia lista: ${n('tractores')} tractores, ${n('lecturas')} lecturas, ${n('services')} services, ${n('fotos')} fotos.`);
+  } catch (e) { toast('No se pudo armar la copia: ' + (e.message || e)); }
+}
+// Restaurar: vuelve a poner lo que hay en el archivo. No borra nada de lo que ya está cargado.
+async function restaurarCopia(file) {
+  if (!puedeEditar || !file) return;
+  let copia;
+  try { copia = JSON.parse(await file.text()); } catch { toast('Ese archivo no es una copia de la app.'); return; }
+  if (copia?.app !== 'TRACTORES') { toast('Ese archivo no es una copia de la app.'); return; }
+  const total = COLS_COPIA.reduce((a, c) => a + (Array.isArray(copia[c]) ? copia[c].length : 0), 0);
+  if (!confirm(`Copia del ${new Date(copia.fecha).toLocaleString('es-AR')} con ${total} datos.\nSe vuelven a cargar; lo que tenés ahora no se borra. ¿Seguimos?`)) return;
+  let ok = 0, mal = 0;
+  for (const c of COLS_COPIA) for (const d of (Array.isArray(copia[c]) ? copia[c] : [])) {
+    if (!d || typeof d.id !== 'string' || !d.id) continue;
+    try { await store.ponerSeguro(c, d); ok++; } catch { mal++; }
+  }
+  toast(mal ? `Restaurados ${ok} datos. ${mal} no se pudieron cargar.` : `Listo: restaurados ${ok} datos.`);
+}
 // ---------- entrar: correo y contraseña (encargados) o Google (Lucas) ----------
 let modoEntrar = 'entrar';
 function abrirEntrar(modo = 'entrar') {
@@ -763,6 +798,7 @@ function abrirReglas() {
   $('#reglas-txt').textContent = textoReglas(u.email.replace(/[^\w.@+-]/g, ''));
   $('#dlg-reglas').showModal();
 }
+$('#copia-archivo').onchange = () => { const f = $('#copia-archivo').files[0]; $('#copia-archivo').value = ''; restaurarCopia(f); };
 $('#reglas-copiar').onclick = async () => {
   const txt = $('#reglas-txt').textContent;
   try { await navigator.clipboard.writeText(txt); toast('Copiado. Ahora pegalo en Firebase → Firestore → Reglas.'); }
@@ -799,6 +835,8 @@ $('#foto-editar').onclick = () => { const r = svAbierto; if (!r || !puedeEditar)
 $('#vista-service').addEventListener('click', e => {
   const b = e.target.closest('[data-sv]'); if (!b) return;
   if (b.dataset.sv === 'reglas') { abrirReglas(); return; }
+  if (b.dataset.sv === 'copia') { descargarCopia(); return; }
+  if (b.dataset.sv === 'restaurar') { $('#copia-archivo').click(); return; }
   if (b.dataset.sv === 'nuevo') {
     if (puedeEditar) { abrirService(); return; }
     if (store?.entrar) { pendienteService = true; toast('Entrá con tu cuenta de Google para cargar el service.'); store.entrar(); }
