@@ -60,13 +60,26 @@ const TAREAS = ['Siembra', 'Pulverización', 'Fertilización', 'Cosecha', 'Rastr
 let tractores = [], registros = [], lecturas = [], paradas = [], vista = leer('ht-vista', 'horo'), filtro = null, store = null, puedeEditar = true;
 // Quién está usando la app: 'ver' (sin cuenta), 'horas' (cuenta con correo: ve y actualiza horómetros) o 'admin' (Lucas, con Google).
 let rol = 'admin', puedeHoras = true;
-function ponerRol(r) { rol = r; puedeEditar = r === 'admin'; puedeHoras = r !== 'ver'; }
+// Cualquiera puede actualizar horómetros y cargar services; sin cuenta, pone su nombre (lo ve solo Lucas).
+function ponerRol(r) { rol = r; puedeEditar = r === 'admin'; puedeHoras = true; }
+const sinCuenta = () => rol === 'ver';
+// Pide el nombre a quien carga sin cuenta (queda recordado en su celular).
+function prepararQuien(sel) {
+  const box = $(sel).closest('.quien'); box.hidden = !sinCuenta();
+  $(sel).required = sinCuenta(); if (sinCuenta()) $(sel).value = leer('ht-quien', '') || '';
+}
+function tomarQuien(sel, err) {
+  if (!sinCuenta()) return true;
+  const n = $(sel).value.trim().replace(/\s+/g, ' ').slice(0, 60);
+  if (n.length < 2) { $(err).textContent = 'Poné tu nombre.'; return false; }
+  guardar('ht-quien', n); return true;
+}
 // Anota quién hizo un cambio y cuándo. Solo Lucas puede leer este registro.
 function registrarCambio(accion, tractorId, detalle, ref) {
   const u = store?.usuario?.();
   const c = { id: nuevoId(), ts: Date.now(), accion, tractorId: tractorId || '', detalle: String(detalle || '').slice(0, 200), ref: ref || '' };
-  if (u) { c.uid = u.uid; c.nombre = String(u.displayName || u.email || '').slice(0, 60); c.email = String(u.email || '').slice(0, 100); }
-  else c.nombre = 'Lucas';
+  if (u && !u.isAnonymous) { c.uid = u.uid; c.nombre = String(u.displayName || u.email || '').slice(0, 60); c.email = String(u.email || '').slice(0, 100); }
+  else c.nombre = store?.modo === 'nube' ? String(leer('ht-quien', '') || 'Sin nombre').slice(0, 60) + ' (sin cuenta)' : 'Lucas';
   store.poner('cambios', c);
 }
 
@@ -203,7 +216,7 @@ function actualizarModo() {
   if (pendienteService && puedeEditar) { pendienteService = false; setTimeout(() => abrirService(), 300); }
   const nube = store?.modo === 'nube';
   document.body.classList.toggle('solo-ver', !puedeEditar);
-  document.body.classList.toggle('operador', rol === 'horas');
+  document.body.classList.toggle('operador', !puedeEditar);
   store?.privado?.(puedeEditar);
   const b = $('#btn-entrar');
   b.hidden = !nube;
@@ -573,6 +586,7 @@ function abrirService(tractorId, r) {
   $('#s-fecha').value = r ? r.fecha : hoy();
   $('#s-horo').value = r ? r.fin : horoHoy(tid);
   $('#s-nota').value = r ? r.nota || '' : ''; $('#s-err').textContent = '';
+  prepararQuien('#s-quien');
   quitarFoto();
   // Si ya tenía foto, se muestra y se puede quitar o cambiar por otra.
   const mini = r && (typeof r.mini === 'string' && r.mini.startsWith('data:image/') ? r.mini : (fotoOk(r.fotoUrl) ? r.fotoUrl : ''));
@@ -645,6 +659,7 @@ $('#f-service').onsubmit = async e => {
   e.preventDefault();
   const h = numero($('#s-horo').value);
   if (isNaN(h)) { $('#s-err').textContent = 'Poné el horómetro del service.'; return; }
+  if (!tomarQuien('#s-quien', '#s-err')) return;
   const btn = $('#f-service button[type=submit]');
   const ant = svEdit, deClaude = ant?.fuente === 'claude';
   const r = { id: ant && !deClaude ? ant.id : nuevoId(), tipo: 'service', tractorId: $('#s-tractor').value, fecha: $('#s-fecha').value || hoy(), inicio: h, fin: h, operador: '', tarea: 'Service', lote: '', nota: $('#s-nota').value.trim(), ts: ant && !deClaude ? ant.ts || Date.now() : Date.now() };
@@ -776,7 +791,7 @@ $('#f-entrar').onsubmit = async e => {
     if (modoEntrar === 'crear') await store.crearCuenta(nombre.slice(0, 60), mail, clave);
     else await store.entrarCorreo(mail, clave);
     $('#dlg-entrar').close(); $('#e-clave').value = '';
-    toast(modoEntrar === 'crear' ? 'Cuenta creada. Ya podés actualizar horómetros.' : 'Listo, entraste.');
+    toast(modoEntrar === 'crear' ? 'Cuenta creada. Ya podés cargar horas y services.' : 'Listo, entraste.');
   } catch (err) { $('#e-err').textContent = errorEntrar(err); }
   finally { btn.disabled = false; }
 };
@@ -788,9 +803,9 @@ service cloud.firestore {
     function esLucas() {
       return request.auth != null && request.auth.token.email == '${mail}' && request.auth.token.email_verified == true;
     }
-    // Los que tienen cuenta con correo (encargados).
+    // Cualquiera puede cargar horas y services: con cuenta de correo, o sin cuenta poniendo su nombre.
     function cuenta() {
-      return request.auth != null && request.auth.token.firebase.sign_in_provider == 'password';
+      return request.auth == null || request.auth.token.firebase.sign_in_provider == 'password';
     }
     function d() { return request.resource.data; }
     // Historial de service y fotos: los lee solo Lucas; los encargados pueden cargar uno nuevo.
@@ -806,14 +821,16 @@ service cloud.firestore {
     // Quién hizo cada cambio: lo lee solo Lucas; cada uno anota lo suyo.
     match /cambios/{id} {
       allow read, write: if esLucas();
-      allow create: if cuenta() && d().uid == request.auth.uid && d().ts is number;
+      allow create: if d().ts is number && d().nombre is string && d().nombre.size() <= 80 && (
+        (request.auth == null && !('uid' in d())) ||
+        (request.auth != null && request.auth.token.firebase.sign_in_provider == 'password' && d().uid == request.auth.uid));
     }
-    // Lecturas del horómetro: los encargados pueden sumar (no borrar ni cambiar).
+    // Lecturas del horómetro: cualquiera puede sumar (no borrar ni cambiar).
     match /lecturas/{id} {
       allow create: if cuenta() && d().keys().hasOnly(['tractorId', 'fecha', 'horas', 'ts', 'deService'])
         && d().tractorId is string && d().fecha is string && d().horas is number && d().ts is number;
     }
-    // Al cargar un service, un encargado solo puede adelantar el último service del tractor.
+    // Al cargar un service, solo se puede adelantar el último service del tractor.
     match /tractores/{id} {
       allow update: if cuenta() && d().diff(resource.data).affectedKeys()
         .hasOnly(['ultimoService', 'ultimoServiceFecha', 'ultimoServiceTs', 'ultimoServiceAlta']);
@@ -1059,6 +1076,7 @@ function abrirLectura(tractorId) {
   $('#l-fecha').value = hoy();
   $('#l-horas').value = '';
   $('#l-err').textContent = '';
+  prepararQuien('#l-quien');
   infoLectura();
   $('#dlg-lectura').showModal();
   setTimeout(() => $('#l-horas').focus(), 50);
@@ -1081,6 +1099,7 @@ $('#f-lectura').onsubmit = e => {
   const h = numero($('#l-horas').value), f = $('#l-fecha').value || hoy();
   if (isNaN(h) || h < 0) { $('#l-err').textContent = 'Poné las horas que marca el horómetro (solo números).'; return; }
   if (f > hoy()) { $('#l-err').textContent = 'La fecha no puede ser futura.'; return; }
+  if (!tomarQuien('#l-quien', '#l-err')) return;
   // Se guarda lo que puso, con un solo toque (aunque sea menor que el dato anterior).
   const l = { id: nuevoId(), tractorId: t.id, fecha: f, horas: h, ts: Date.now() };
   store.poner('lecturas', l);

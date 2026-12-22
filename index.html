@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="lib/cropper.min.css?v=1.6.2">
-<link rel="stylesheet" href="styles.css?v=20261222b">
+<link rel="stylesheet" href="styles.css?v=20261222c">
 </head>
 <body>
 <header class="top">
@@ -64,7 +64,7 @@
   </div>
 
   <p class="pie" id="pie"></p>
-  <p class="pie" id="version">Versión 20261222b</p>
+  <p class="pie" id="version">Versión 20261222c</p>
 </main>
 
 <button class="fab" id="fab">+ Cargar horas</button>
@@ -103,6 +103,7 @@
       <label>Fecha<input type="date" id="s-fecha" required></label>
       <label>Horómetro<input type="text" id="s-horo" inputmode="decimal" autocomplete="off" required></label>
     </div>
+    <label class="quien" hidden>Tu nombre<input type="text" id="s-quien" autocomplete="name" maxlength="60" placeholder="Ej.: Juan Pérez"></label>
     <label>Qué se hizo<textarea id="s-nota" rows="2" placeholder="Aceite, filtros, engrase…"></textarea></label>
     <label>Foto (opcional)<input type="file" id="s-foto" accept="image/*"></label>
     <div class="s-prev-box" id="s-prev-box" hidden>
@@ -168,6 +169,7 @@
       <label>Horómetro<input type="text" id="l-horas" inputmode="decimal" autocomplete="off" placeholder="Ej.: 11.200" required></label>
     </div>
     <p class="calc" id="l-info"></p>
+    <label class="quien" hidden>Tu nombre<input type="text" id="l-quien" autocomplete="name" maxlength="60" placeholder="Ej.: Juan Pérez"></label>
     <p class="err" id="l-err"></p>
     <div class="f-acts">
       <button type="button" class="btn ghost" data-cerrar>Cancelar</button>
@@ -248,7 +250,7 @@
 <div class="toast" id="toast" role="status" hidden></div>
 
 <script src="lib/cropper.min.js?v=1.6.2"></script>
-<script src="config.js?v=20261222b"></script>
-<script src="app.js?v=20261222b"></script>
+<script src="config.js?v=20261222c"></script>
+<script src="app.js?v=20261222c"></script>
 </body>
 </html>
