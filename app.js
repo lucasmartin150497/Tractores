@@ -169,13 +169,10 @@ async function storeFirebase(cfg) {
     privado(on) {
       quiere = on;
       if (on && !privado && aviso) {
-        const a = fs.collection('services').onSnapshot(s => { estado.services = s.docs.map(d => ({ ...d.data(), id: d.id })); estado.privOk = true; aviso(estado); },
-          () => { estado.services = []; estado.privOk = false; aviso(estado); });
         // Registro de cambios (quién y cuándo): lo lee solo Lucas.
-        const b = fs.collection('cambios').onSnapshot(s => { estado.cambios = s.docs.map(d => ({ ...d.data(), id: d.id })); aviso(estado); },
-          () => { estado.cambios = []; aviso(estado); });
-        privado = () => { a(); b(); };
-      } else if (!on && privado) { privado(); privado = null; estado.services = []; estado.cambios = []; estado.privOk = false; aviso && aviso(estado); }
+        privado = fs.collection('cambios').onSnapshot(s => { estado.cambios = s.docs.map(d => ({ ...d.data(), id: d.id })); estado.privOk = true; aviso(estado); },
+          () => { estado.cambios = []; estado.privOk = false; aviso(estado); });
+      } else if (!on && privado) { privado(); privado = null; estado.cambios = []; estado.privOk = false; aviso && aviso(estado); }
     },
     async entrar() {
       const prov = new firebase.auth.GoogleAuthProvider();
@@ -193,6 +190,9 @@ async function storeFirebase(cfg) {
     escuchar(f) {
       aviso = f;
       if (quiere) this.privado(true);
+      // Historial de services: lo ven todos (modificar y borrar, solo Lucas).
+      fs.collection('services').onSnapshot(s => { estado.services = s.docs.map(d => ({ ...d.data(), id: d.id })); f(estado); },
+        () => { estado.services = []; f(estado); });
       for (const col of ['tractores', 'registros', 'lecturas', 'paradas']) {
         fs.collection(col).onSnapshot(s => {
           estado[col] = s.docs.map(d => ({ ...d.data(), id: d.id }));
@@ -442,7 +442,6 @@ function dibujarFlota() {
 function dibujarLista() {
   const lista = registros
     .filter(r => !filtro || r.tractorId === filtro)
-    .filter(r => puedeEditar || r.tipo !== 'service')
     .filter(r => centroSel === 'Todos' || centroDe(tractores.find(t => t.id === r.tractorId) || {}) === centroSel)
     .sort((a, b) => (b.fecha > a.fecha ? 1 : b.fecha < a.fecha ? -1 : (b.ts || 0) - (a.ts || 0)))
     .slice(0, filtro ? 300 : 80);
@@ -698,16 +697,10 @@ $('#f-service').onsubmit = async e => {
 // ---------- historial de service ----------
 function dibujarServices() {
   const el = $('#vista-service'); if (!el) return;
-  if (!puedeEditar) {
-    // Los demás pueden cargar un service, pero el historial lo ve solo Lucas.
-    el.innerHTML = `<div class="sv-head"><h2>Services</h2><button class="btn sv-nuevo" data-sv="nuevo">🔧 Registrar service</button></div>
-      <p class="sin">Tocá «Registrar service» para cargar uno nuevo. El historial de services lo ve solo Lucas.</p>`;
-    return;
-  }
   const ids = new Set(visibles().map(t => t.id));
   const l = registros.filter(r => r.tipo === 'service' && (ids.has(r.tractorId) || (centroSel === 'Todos' && String(r.tractorId).startsWith('sin:'))))
     .sort((a, b) => (b.fecha > a.fecha ? 1 : b.fecha < a.fecha ? -1 : (b.ts || 0) - (a.ts || 0)));
-  const priv = `<p class="sv-priv"><button class="chip" data-sv="copia">💾 Descargar copia de seguridad</button> <button class="chip" data-sv="restaurar">↩️ Restaurar una copia</button>` +
+  const priv = !puedeEditar ? '' : `<p class="sv-priv"><button class="chip" data-sv="copia">💾 Descargar copia de seguridad</button> <button class="chip" data-sv="restaurar">↩️ Restaurar una copia</button>` +
     (store?.modo === 'nube' ? ` <button class="chip" data-sv="reglas">🔒 Permisos en Firebase (privacidad y cuentas)</button>` : '') + `</p>`;
   el.innerHTML = `<div class="sv-head"><h2>Historial de service</h2><button class="btn sv-nuevo" data-sv="nuevo">🔧 Registrar service</button></div>` +
     (l.length ? `<div class="sv-lista">` + l.map(r => {
@@ -813,14 +806,16 @@ service cloud.firestore {
       return request.auth == null || request.auth.token.firebase.sign_in_provider == 'password';
     }
     function d() { return request.resource.data; }
-    // Historial de service y fotos: los lee solo Lucas; los encargados pueden cargar uno nuevo.
+    // Historial de service y fotos: lo ven todos; cualquiera carga uno nuevo; modificar y borrar, solo Lucas.
     match /services/{id} {
-      allow read, write: if esLucas();
+      allow read: if true;
+      allow write: if esLucas();
       allow create: if cuenta() && d().tipo == 'service' && d().tractorId is string && d().fecha is string && d().fin is number
         && d().keys().hasOnly(['tipo', 'tractorId', 'fecha', 'inicio', 'fin', 'operador', 'tarea', 'lote', 'nota', 'ts', 'fotoId', 'mini']);
     }
     match /fotos/{id} {
-      allow read, write: if esLucas();
+      allow read: if true;
+      allow write: if esLucas();
       allow create: if cuenta() && d().keys().hasOnly(['tractorId', 'servicio', 'data', 'ts']);
     }
     // Quién hizo cada cambio: lo lee solo Lucas; cada uno anota lo suyo.
@@ -842,7 +837,7 @@ service cloud.firestore {
     }
     // El resto lo ven todos y lo carga solo Lucas.
     match /{col}/{id} {
-      allow read: if col != 'services' && col != 'fotos' && col != 'cambios';
+      allow read: if col != 'cambios';
       allow write: if esLucas();
     }
   }
