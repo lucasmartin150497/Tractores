@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="lib/cropper.min.css?v=1.6.2">
-<link rel="stylesheet" href="styles.css?v=20261222a">
+<link rel="stylesheet" href="styles.css?v=20261222b">
 </head>
 <body>
 <header class="top">
@@ -39,12 +39,14 @@
   <button data-tab="horo" class="on">Horómetros</button>
   <button data-tab="uso">Uso diario</button>
   <button data-tab="service">Services</button>
+  <button data-tab="cambios">Cambios</button>
 </nav>
 <nav class="centros" id="centros" aria-label="Centros"></nav>
 
 <main>
   <section id="vista-horo" aria-label="Horómetros"></section>
   <section id="vista-service" aria-label="Historial de service" hidden></section>
+  <section id="vista-cambios" aria-label="Quién hizo cada cambio" hidden></section>
 
   <div id="vista-uso" hidden>
   <section class="flota" id="flota" aria-label="Tractores"></section>
@@ -62,7 +64,7 @@
   </div>
 
   <p class="pie" id="pie"></p>
-  <p class="pie" id="version">Versión 20261222a</p>
+  <p class="pie" id="version">Versión 20261222b</p>
 </main>
 
 <button class="fab" id="fab">+ Cargar horas</button>
@@ -246,7 +248,7 @@
 <div class="toast" id="toast" role="status" hidden></div>
 
 <script src="lib/cropper.min.js?v=1.6.2"></script>
-<script src="config.js?v=20261222a"></script>
-<script src="app.js?v=20261222a"></script>
+<script src="config.js?v=20261222b"></script>
+<script src="app.js?v=20261222b"></script>
 </body>
 </html>

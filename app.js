@@ -61,6 +61,14 @@ let tractores = [], registros = [], lecturas = [], paradas = [], vista = leer('h
 // Quién está usando la app: 'ver' (sin cuenta), 'horas' (cuenta con correo: ve y actualiza horómetros) o 'admin' (Lucas, con Google).
 let rol = 'admin', puedeHoras = true;
 function ponerRol(r) { rol = r; puedeEditar = r === 'admin'; puedeHoras = r !== 'ver'; }
+// Anota quién hizo un cambio y cuándo. Solo Lucas puede leer este registro.
+function registrarCambio(accion, tractorId, detalle, ref) {
+  const u = store?.usuario?.();
+  const c = { id: nuevoId(), ts: Date.now(), accion, tractorId: tractorId || '', detalle: String(detalle || '').slice(0, 200), ref: ref || '' };
+  if (u) { c.uid = u.uid; c.nombre = String(u.displayName || u.email || '').slice(0, 60); c.email = String(u.email || '').slice(0, 100); }
+  else c.nombre = 'Lucas';
+  store.poner('cambios', c);
+}
 
 // ---------- datos de ejemplo (solo modo prueba) ----------
 function ejemplo() {
@@ -93,6 +101,7 @@ function storeLocal() {
   data.lecturas ||= [];
   data.paradas ||= [];
   data.services ||= [];
+  data.cambios ||= [];
   let aviso = () => {};
   const save = () => { guardar(K, data); aviso({ ...data, privOk: true }); };
   return {
@@ -139,7 +148,7 @@ async function storeFirebase(cfg) {
     ponerRol(!u || u.isAnonymous ? 'ver' : google ? 'admin' : 'horas');
     actualizarModo();
   });
-  const estado = { tractores: [], registros: [], lecturas: [], paradas: [], services: [] };
+  const estado = { tractores: [], registros: [], lecturas: [], paradas: [], services: [], cambios: [] };
   let aviso = null, privado = null, quiere = false;
   return {
     modo: 'nube',
@@ -147,9 +156,13 @@ async function storeFirebase(cfg) {
     privado(on) {
       quiere = on;
       if (on && !privado && aviso) {
-        privado = fs.collection('services').onSnapshot(s => { estado.services = s.docs.map(d => ({ ...d.data(), id: d.id })); estado.privOk = true; aviso(estado); },
+        const a = fs.collection('services').onSnapshot(s => { estado.services = s.docs.map(d => ({ ...d.data(), id: d.id })); estado.privOk = true; aviso(estado); },
           () => { estado.services = []; estado.privOk = false; aviso(estado); });
-      } else if (!on && privado) { privado(); privado = null; estado.services = []; estado.privOk = false; aviso && aviso(estado); }
+        // Registro de cambios (quién y cuándo): lo lee solo Lucas.
+        const b = fs.collection('cambios').onSnapshot(s => { estado.cambios = s.docs.map(d => ({ ...d.data(), id: d.id })); aviso(estado); },
+          () => { estado.cambios = []; aviso(estado); });
+        privado = () => { a(); b(); };
+      } else if (!on && privado) { privado(); privado = null; estado.services = []; estado.cambios = []; estado.privOk = false; aviso && aviso(estado); }
     },
     async entrar() {
       const prov = new firebase.auth.GoogleAuthProvider();
@@ -232,7 +245,7 @@ function puntos(t) {
   const otros = lecturas.some(l => l.tractorId === t.id) || registros.some(r => r.tractorId === t.id);
   // El horómetro con el que se dio de alta cuenta como primera lectura (si no sabemos la fecha y hay otros datos, se omite).
   if (t.creado || !otros) ps.push({ fecha: fechaLocal(new Date(t.creado || Date.now())), horas: +t.horoInicial || 0, origen: 'alta' });
-  for (const l of lecturas.filter(l => l.tractorId === t.id)) ps.push({ fecha: l.fecha, horas: +l.horas, origen: l.deService ? 'service' : 'lectura', id: l.id, ts: l.ts, por: l.por });
+  for (const l of lecturas.filter(l => l.tractorId === t.id)) ps.push({ fecha: l.fecha, horas: +l.horas, origen: l.deService ? 'service' : 'lectura', id: l.id, ts: l.ts });
   for (const r of registros.filter(r => r.tractorId === t.id)) ps.push({ fecha: r.fecha, horas: +r.fin, origen: r.tipo });
   return ps.filter(p => p.fecha && !isNaN(p.horas)).sort((a, b) => (a.fecha > b.fecha ? 1 : a.fecha < b.fecha ? -1 : a.horas - b.horas));
 }
@@ -315,7 +328,7 @@ function dibujarHorometros() {
     const cuando = e.estado === 'vencido' ? '' : e.parada ? ' · parado, no suma horas' : e.fService ? ` · aprox. ${e.diasService <= 0 ? 'hoy' : e.diasService === 1 ? 'mañana' : 'el ' + fmtCorta(e.fService)}` : '';
     const abierto = abiertos.has(t.id);
     const histPar = paradas.filter(x => x.tractorId === t.id).sort((a, b) => (a.desde < b.desde ? 1 : -1)).map(x => `<li class="hp"><span>${esc(fmtCorta(x.desde))}</span><b>STOP</b><em>${esc(x.motivo)}${x.nota ? ' — ' + esc(x.nota) : ''}</em><small>${x.hasta ? 'hasta ' + esc(fmtCorta(x.hasta)) : 'sigue parado'}</small>${puedeEditar ? `<button class="x" data-act="borrar-parada" data-pid="${esc(x.id)}" aria-label="Borrar parada">×</button>` : ''}</li>`).join('');
-    const hist = e.tramos.slice().reverse().map(p => `<li><span>${esc(fmtCorta(p.fecha))}</span><b>${num(p.horas)} h</b><em>${p.promTramo != null ? num(p.promTramo) + ' h/día' : ''}</em><small>${p.origen === 'lectura' ? 'Lectura' + (p.por ? ' · ' + esc(p.por) : '') : p.origen === 'alta' ? 'Alta' : p.origen === 'service' ? 'Service' : 'Uso'}</small>${puedeEditar && p.origen === 'lectura' && !String(p.id).startsWith('cl-') ? `<button class="x" data-act="borrar-lectura" data-lid="${esc(p.id)}" aria-label="Borrar lectura">×</button>` : ''}</li>`).join('');
+    const hist = e.tramos.slice().reverse().map(p => `<li><span>${esc(fmtCorta(p.fecha))}</span><b>${num(p.horas)} h</b><em>${p.promTramo != null ? num(p.promTramo) + ' h/día' : ''}</em><small>${p.origen === 'lectura' ? 'Lectura' + (puedeEditar && quienCargo(p.id) ? ' · ' + esc(quienCargo(p.id)) : '') : p.origen === 'alta' ? 'Alta' : p.origen === 'service' ? 'Service' : 'Uso'}</small>${puedeEditar && p.origen === 'lectura' && !String(p.id).startsWith('cl-') ? `<button class="x" data-act="borrar-lectura" data-lid="${esc(p.id)}" aria-label="Borrar lectura">×</button>` : ''}</li>`).join('');
     const cab = centroSel === 'Todos' && centroDe(t) !== cAnt ? `<h2 class="centro-tit">${esc(cAnt = centroDe(t))}</h2>` : '';
     const p = e.parada;
     const banda = p ? `<div class="stop-banda"><b>⛔ PARADO</b> desde ${esc(fmtDia(p.desde).toLowerCase())} (${diasEntre(p.desde, hoy()) + 1} día${diasEntre(p.desde, hoy()) ? 's' : ''}) · ${esc(p.motivo)}${p.nota ? ' — ' + esc(p.nota) : ''}</div>` : '';
@@ -367,7 +380,8 @@ function dibujarCentros() {
 }
 function mostrarVista() {
   // El historial de service lo ve solo Lucas (con la cuenta abierta).
-  if (vista === 'service' && !puedeEditar) vista = 'horo';
+  if ((vista === 'service' || vista === 'cambios') && !puedeEditar) vista = 'horo';
+  $('#vista-cambios').hidden = vista !== 'cambios';
   $('#vista-horo').hidden = vista !== 'horo';
   $('#vista-uso').hidden = vista !== 'uso';
   $('#vista-service').hidden = vista !== 'service';
@@ -451,7 +465,7 @@ function dibujarResumen() {
 }
 
 function dibujar() {
-  dibujarCentros(); dibujarResumen(); dibujarFlota(); dibujarLista(); dibujarHorometros(); dibujarServices(); mostrarVista();
+  dibujarCentros(); dibujarResumen(); dibujarFlota(); dibujarLista(); dibujarHorometros(); dibujarServices(); dibujarCambios(); mostrarVista();
   const ops = [...new Set(registros.map(r => r.operador).filter(Boolean))];
   const lotes = [...new Set(registros.map(r => r.lote).filter(Boolean))];
   $('#dl-operadores').innerHTML = ops.map(o => `<option value="${esc(o)}">`).join('');
@@ -662,6 +676,7 @@ $('#f-service').onsubmit = async e => {
   }
   svEdit = null;
   $('#dlg-service').close();
+  registrarCambio(ant ? 'Modificó service' : 'Service', r.tractorId, `a las ${num(r.fin)} h (${fmtCorta(r.fecha)})${r.nota ? ' · ' + r.nota : ''}`, r.id);
   toast(ant ? 'Service modificado' : 'Service registrado en ' + nombreT(r.tractorId));
 };
 
@@ -773,20 +788,39 @@ service cloud.firestore {
     function esLucas() {
       return request.auth != null && request.auth.token.email == '${mail}' && request.auth.token.email_verified == true;
     }
-    // Historial de service y fotos: solo Lucas.
-    match /services/{id} { allow read, write: if esLucas(); }
-    match /fotos/{id} { allow read, write: if esLucas(); }
-    // Los encargados con cuenta de correo pueden sumar lecturas del horómetro (no borrar ni cambiar).
+    // Los que tienen cuenta con correo (encargados).
+    function cuenta() {
+      return request.auth != null && request.auth.token.firebase.sign_in_provider == 'password';
+    }
+    function d() { return request.resource.data; }
+    // Historial de service y fotos: los lee solo Lucas; los encargados pueden cargar uno nuevo.
+    match /services/{id} {
+      allow read, write: if esLucas();
+      allow create: if cuenta() && d().tipo == 'service' && d().tractorId is string && d().fecha is string && d().fin is number
+        && d().keys().hasOnly(['tipo', 'tractorId', 'fecha', 'inicio', 'fin', 'operador', 'tarea', 'lote', 'nota', 'ts', 'fotoId', 'mini']);
+    }
+    match /fotos/{id} {
+      allow read, write: if esLucas();
+      allow create: if cuenta() && d().keys().hasOnly(['tractorId', 'servicio', 'data', 'ts']);
+    }
+    // Quién hizo cada cambio: lo lee solo Lucas; cada uno anota lo suyo.
+    match /cambios/{id} {
+      allow read, write: if esLucas();
+      allow create: if cuenta() && d().uid == request.auth.uid && d().ts is number;
+    }
+    // Lecturas del horómetro: los encargados pueden sumar (no borrar ni cambiar).
     match /lecturas/{id} {
-      allow create: if request.auth != null && request.auth.token.firebase.sign_in_provider == 'password'
-        && request.resource.data.keys().hasOnly(['tractorId', 'fecha', 'horas', 'ts', 'por'])
-        && request.resource.data.tractorId is string && request.resource.data.fecha is string
-        && request.resource.data.horas is number && request.resource.data.ts is number
-        && request.resource.data.por is string && request.resource.data.por.size() <= 60;
+      allow create: if cuenta() && d().keys().hasOnly(['tractorId', 'fecha', 'horas', 'ts', 'deService'])
+        && d().tractorId is string && d().fecha is string && d().horas is number && d().ts is number;
+    }
+    // Al cargar un service, un encargado solo puede adelantar el último service del tractor.
+    match /tractores/{id} {
+      allow update: if cuenta() && d().diff(resource.data).affectedKeys()
+        .hasOnly(['ultimoService', 'ultimoServiceFecha', 'ultimoServiceTs', 'ultimoServiceAlta']);
     }
     // El resto lo ven todos y lo carga solo Lucas.
     match /{col}/{id} {
-      allow read: if col != 'services' && col != 'fotos';
+      allow read: if col != 'services' && col != 'fotos' && col != 'cambios';
       allow write: if esLucas();
     }
   }
@@ -829,6 +863,7 @@ $('#foto-borrar').onclick = () => {
   if (r.fuente === 'claude') store.poner('services', { id: 'oc-' + r.id, tipo: 'oculta', oculta: r.id, ts: Date.now() });
   else borrarService(r);
   $('#dlg-foto').close();
+  registrarCambio('Borró service', r.tractorId, `a las ${num(r.fin)} h (${fmtCorta(r.fecha)})`, r.id);
   toast('Service borrado');
 };
 $('#foto-editar').onclick = () => { const r = svAbierto; if (!r || !puedeEditar) return; $('#dlg-foto').close(); abrirService(null, r); };
@@ -906,6 +941,7 @@ $('#f-tractor').onsubmit = e => {
   store.poner('tractores', t);
   if (tEdit && numero($('#t-horo').dataset.antes) !== horo) store.poner('lecturas', { id: nuevoId(), tractorId: t.id, fecha: hoy(), horas: horo, ts: Date.now() });
   $('#dlg-tractor').close();
+  registrarCambio(tEdit ? 'Editó datos' : 'Agregó tractor', t.id, t.nombre, t.id);
   toast(tEdit ? 'Tractor actualizado' : 'Tractor agregado');
 };
 
@@ -958,6 +994,7 @@ $('#vista-horo').addEventListener('click', e => {
   const id = b.closest('.hc').dataset.id;
   if (b.dataset.act === 'ver') { abiertos.has(id) ? abiertos.delete(id) : abiertos.add(id); dibujarHorometros(); return; }
   if (b.dataset.act === 'lectura') { if (puedeHoras) abrirLectura(id); return; }
+  if (b.dataset.act === 'service-t' && !puedeEditar) { if (puedeHoras) abrirService(id); return; }
   if (!puedeEditar) return;
   if (b.dataset.act === 'service-t') abrirService(id);
   if (b.dataset.act === 'editar-t') abrirTractor(tractores.find(t => t.id === id));
@@ -971,6 +1008,7 @@ $('#vista-horo').addEventListener('click', e => {
   if (b.dataset.act === 'borrar-lectura') {
     const l = lecturas.find(x => x.id === b.dataset.lid); if (!l) return;
     store.borrar('lecturas', l.id);
+    registrarCambio('Borró lectura', l.tractorId, `${num(l.horas)} h (${fmtCorta(l.fecha)})`, l.id);
     toast('Lectura borrada', 'Deshacer', () => store.poner('lecturas', l));
   }
 });
@@ -1045,9 +1083,8 @@ $('#f-lectura').onsubmit = e => {
   if (f > hoy()) { $('#l-err').textContent = 'La fecha no puede ser futura.'; return; }
   // Se guarda lo que puso, con un solo toque (aunque sea menor que el dato anterior).
   const l = { id: nuevoId(), tractorId: t.id, fecha: f, horas: h, ts: Date.now() };
-  // Si la carga un encargado, queda su nombre.
-  if (rol === 'horas') { const u = store.usuario?.(); l.por = String(u?.displayName || 'Encargado').slice(0, 60); }
   store.poner('lecturas', l);
+  registrarCambio('Horómetro', t.id, `${num(h)} h (${fmtCorta(f)})`, l.id);
   $('#dlg-lectura').close();
   toast(`Horómetro de ${t.nombre}: ${num(h)} h`);
 };
@@ -1111,6 +1148,7 @@ function combinar() {
   const usos = (base.registros || []).filter(r => r.tipo !== 'oculta' && !idsPriv.has(r.id));
   registros = usos.concat(priv.filter(r => r.tipo === 'service'), sv.filter(r => !ocultas.has(r.id)));
   migrarServices();
+  limpiarNombres();
   lecturas = (base.lecturas || []).concat(lc);
   paradas = base.paradas || [];
   dibujar();
@@ -1121,6 +1159,15 @@ function combinar() {
 const svDe = tid => registros.filter(r => r.tipo === 'service' && r.tractorId === tid);
 function sincronizarTractor(tid, lista) {
   const t = base.tractores.find(x => x.id === tid); if (!t) return;
+  if (!puedeEditar) {
+    const m = { v: +t.ultimoService || 0, f: t.ultimoServiceFecha || (t.creado ? fechaLocal(new Date(t.creado)) : ''), ts: t.ultimoServiceTs || t.creado || 0 };
+    const r = lista[lista.length - 1]; if (!r) return;
+    if (!(r.fecha > m.f || (r.fecha === m.f && (r.ts || 0) >= m.ts))) return;
+    const nuevo = { ...t, ultimoService: +r.fin, ultimoServiceFecha: r.fecha, ultimoServiceTs: r.ts || 0 };
+    if (!t.ultimoServiceAlta) nuevo.ultimoServiceAlta = m;
+    store.poner('tractores', nuevo);
+    return;
+  }
   const alta = t.ultimoServiceAlta || { v: +t.ultimoService || 0, f: t.ultimoServiceFecha || (t.creado ? fechaLocal(new Date(t.creado)) : ''), ts: t.ultimoServiceTs || t.creado || 0 };
   let m = alta;
   for (const r of lista) {
@@ -1142,6 +1189,42 @@ function borrarService(r) {
   store.borrar('services', r.id); store.borrar('registros', r.id); store.borrar('lecturas', 'sv-' + r.id);
   if (r.fotoId) store.borrar('fotos', r.fotoId);
   sincronizarTractor(r.tractorId, svDe(r.tractorId).filter(x => x.id !== r.id));
+}
+// Quién cargó una lectura (solo para Lucas).
+function quienCargo(id) {
+  const c = (base.cambios || []).filter(x => x.ref === id && x.accion === 'Horómetro').sort((a, b) => b.ts - a.ts)[0];
+  return c ? c.nombre : '';
+}
+// Lecturas viejas que guardaron el nombre a la vista: el nombre pasa al registro privado.
+let limpiando = false;
+function limpiarNombres() {
+  if (limpiando || !puedeEditar || !base.privOk) return;
+  const con = (base.lecturas || []).filter(l => l.por);
+  if (!con.length) return;
+  limpiando = true;
+  Promise.all(con.map(l => store.ponerSeguro('cambios', { id: 'por-' + l.id, ts: l.ts || Date.now(), accion: 'Horómetro', tractorId: l.tractorId, detalle: `${num(l.horas)} h (${fmtCorta(l.fecha)})`, ref: l.id, nombre: l.por })
+    .then(() => { const { por, ...sin } = l; return store.ponerSeguro('lecturas', sin); })))
+    .catch(() => {}).finally(() => setTimeout(() => { limpiando = false; }, 5000));
+}
+// ---------- registro de cambios (solo Lucas) ----------
+function dibujarCambios() {
+  const el = $('#vista-cambios'); if (!el) return;
+  if (!puedeEditar) { el.innerHTML = ''; return; }
+  const ids = new Set(visibles().map(t => t.id));
+  const l = (base.cambios || []).filter(c => centroSel === 'Todos' || ids.has(c.tractorId)).sort((a, b) => b.ts - a.ts).slice(0, 400);
+  let html = `<h2>Quién hizo cada cambio</h2><p class="r-nota">Esto lo ves solo vos.</p>`, dia = '';
+  if (!l.length) html += `<p class="sin">Todavía no hay cambios anotados.</p>`;
+  else {
+    html += `<div class="cambios">`;
+    for (const c of l) {
+      const d = new Date(c.ts), f = fechaLocal(d);
+      if (f !== dia) { dia = f; html += `<div class="dia">${esc(fmtDia(f))}</div>`; }
+      html += `<div class="cb"><span class="cb-h">${esc(d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }))}</span>
+        <span class="cb-t"><b>${esc(c.nombre || '—')}</b> · ${esc(c.accion)} · ${esc(nombreT(c.tractorId))}<small>${esc(c.detalle || '')}${c.email && c.email !== c.nombre ? ' · ' + esc(c.email) : ''}</small></span></div>`;
+    }
+    html += `</div>`;
+  }
+  el.innerHTML = html;
 }
 let migrando = false;
 function migrarServices() {

@@ -208,3 +208,9 @@ body.solo-ver #tabs [data-tab=service]{display:none}
 .e-links{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 0}
 .e-google{border-top:1px solid #e3e6df;padding-top:12px}
 body.operador .hc-acts .btn[data-act=lectura]{display:block}
+body.solo-ver #tabs [data-tab=cambios]{display:none}
+body.operador .hc-acts .btn[data-act=service-t]{display:block}
+#vista-cambios{max-width:880px;margin:0 auto;padding:0 16px 40px}
+.cambios .cb{display:flex;gap:12px;padding:10px 0;border-bottom:1px solid #e3e6df}
+.cb-h{font-variant-numeric:tabular-nums;color:#6b7266;min-width:46px}
+.cb-t small{display:block;color:#6b7266;margin-top:2px}
