@@ -393,7 +393,7 @@ function dibujarCentros() {
 }
 function mostrarVista() {
   // El historial de service lo ve solo Lucas (con la cuenta abierta).
-  if ((vista === 'service' || vista === 'cambios') && !puedeEditar) vista = 'horo';
+  if (vista === 'cambios' && !puedeEditar) vista = 'horo';
   $('#vista-cambios').hidden = vista !== 'cambios';
   $('#vista-horo').hidden = vista !== 'horo';
   $('#vista-uso').hidden = vista !== 'uso';
@@ -698,7 +698,12 @@ $('#f-service').onsubmit = async e => {
 // ---------- historial de service ----------
 function dibujarServices() {
   const el = $('#vista-service'); if (!el) return;
-  if (!puedeEditar) { el.innerHTML = ''; return; }
+  if (!puedeEditar) {
+    // Los demás pueden cargar un service, pero el historial lo ve solo Lucas.
+    el.innerHTML = `<div class="sv-head"><h2>Services</h2><button class="btn sv-nuevo" data-sv="nuevo">🔧 Registrar service</button></div>
+      <p class="sin">Tocá «Registrar service» para cargar uno nuevo. El historial de services lo ve solo Lucas.</p>`;
+    return;
+  }
   const ids = new Set(visibles().map(t => t.id));
   const l = registros.filter(r => r.tipo === 'service' && (ids.has(r.tractorId) || (centroSel === 'Todos' && String(r.tractorId).startsWith('sin:'))))
     .sort((a, b) => (b.fecha > a.fecha ? 1 : b.fecha < a.fecha ? -1 : (b.ts || 0) - (a.ts || 0)));
@@ -890,7 +895,7 @@ $('#vista-service').addEventListener('click', e => {
   if (b.dataset.sv === 'copia') { descargarCopia(); return; }
   if (b.dataset.sv === 'restaurar') { $('#copia-archivo').click(); return; }
   if (b.dataset.sv === 'nuevo') {
-    if (puedeEditar) { abrirService(); return; }
+    if (puedeEditar || puedeHoras) { abrirService(); return; }
     if (store?.entrar) { pendienteService = true; toast('Entrá con tu cuenta de Google para cargar el service.'); store.entrar(); }
     return;
   }
